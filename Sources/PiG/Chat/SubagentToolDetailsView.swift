@@ -119,9 +119,6 @@ private struct SubagentPresentation: @unchecked Sendable {
             if activity.isEmpty && finalText == nil && fallbackToToolResult {
                 if status == .failed { error = error ?? tool.result.nonEmptyTrimmed } else { finalText = tool.result }
             }
-            if status == .succeeded && finalText == nil && details == nil && tool.result.isEmpty {
-                finalText = "_The agent did not pass the subagent's reply to PiG. Its summary is in the chat reply._"
-            }
             return SubagentRun(
                 id: resolvedMode == .parallel ? "\(index).0" : "0.\(index)",
                 name: name,

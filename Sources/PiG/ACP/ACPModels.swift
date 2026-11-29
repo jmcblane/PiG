@@ -460,44 +460,25 @@ enum ACPModelCatalogParser {
 
 /// Shared MCP & system prompt helpers for injecting PiG's `html_render` tool into ACP sessions.
 enum ACPHTMLRenderBridge {
-    static let htmlRenderPromptAppend = """
+    static let systemPromptAppend = """
     You have access to PiG's `html_render` tool via the `pig` MCP server.
     - Use `html_render` for small interactive controls, not for prose or full webpages. Keep notes and explanations in Markdown.
     - Insert each returned `[[pig-ui:...]]` marker on its own line where its controls belong in your answer. Never put the marker in a code fence.
     - Use PiG's default control styles; avoid body backgrounds, enclosing cards, fixed/minimum viewport heights, and redundant titles.
     """
 
-    static let piSubagentPromptAppend = """
-    You have access to PiG's `pi_subagent` tool via the `pig` MCP server. It runs a Pi coding agent with a fresh context and returns its final reply.
-    - Use `pi_subagent` only when the user asks for a Pi subagent. Launch it yourself only after the user approves.
-    - The child sees only the task you write. Include the outcome, absolute paths, scope, and what to report back.
-    """
-
-    static var systemPromptAppend: String {
-        (HTMLRenderPreference.isEnabled ? htmlRenderPromptAppend + "\n" : "") + piSubagentPromptAppend
-    }
-
-    static func mcpServersPayload(projectPath: String) -> [[String: Any]] {
-        guard let executable = ACPPaths.htmlMCPExecutable else { return [] }
-        var args = ["--pi-subagent", "--cwd", projectPath]
-        if HTMLRenderPreference.isEnabled { args.append("--html-render") }
-        let pi = PiPaths.piExecutable
-        if pi.path != "/usr/bin/env" { args += ["--pi", pi.path] }
+    static func mcpServersPayload() -> [[String: Any]] {
+        guard HTMLRenderPreference.isEnabled, let executable = ACPPaths.htmlMCPExecutable else { return [] }
         return [[
             "name": ACPProvider.htmlMCPServerName,
             "command": executable.path,
-            "args": args,
+            "args": [],
             "env": []
         ]]
     }
 
-    static func isPiSubagentToolName(_ name: String) -> Bool {
-        let lower = name.lowercased()
-        return lower == "pi_subagent" || lower.hasSuffix("_pi_subagent") || lower.hasSuffix("/pi_subagent") || lower.hasSuffix(".pi_subagent")
-    }
-
-    static func sessionMeta(includePiGTools: Bool) -> [String: Any]? {
-        guard includePiGTools else { return nil }
+    static func sessionMeta(includeHTMLRender: Bool) -> [String: Any]? {
+        guard includeHTMLRender else { return nil }
         return [
             "antigravity": [
                 "systemPrompt": [

@@ -220,7 +220,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
         capabilities = initResult.capabilities
         authMethods = initResult.authMethods
 
-        let mcpServers = ACPHTMLRenderBridge.mcpServersPayload(projectPath: projectPath)
+        let mcpServers = ACPHTMLRenderBridge.mcpServersPayload()
         let includeMeta = serverConfig.isAntigravity
             && capabilities.supportsAntigravitySystemPromptAppend
             && !mcpServers.isEmpty
@@ -269,7 +269,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             let result = try await client.newSession(
                 cwd: projectPath,
                 mcpServers: mcpServers,
-                meta: ACPHTMLRenderBridge.sessionMeta(includePiGTools: includeMeta)
+                meta: ACPHTMLRenderBridge.sessionMeta(includeHTMLRender: includeMeta)
             )
             try Task.checkCancellation()
             guard client.isRunning else { throw ACPClient.ACPError.notRunning }
@@ -839,11 +839,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             title: resolvedTitle,
             rawInput: cachedInput
         )
-        let isPiSubagent = !isHTML && (
-            existingMeta?.name == "subagent"
-                || [metaName, resolvedTitle].contains { $0.map(ACPHTMLRenderBridge.isPiSubagentToolName) == true }
-        )
-        let normalizedName = isHTML ? "html_render" : isPiSubagent ? "subagent" : rawName
+        let normalizedName = isHTML ? "html_render" : rawName
         toolMetaByID[toolCallID] = (name: normalizedName, title: resolvedTitle, kind: resolvedKind)
 
         let status = mapToolStatus(update["status"] as? String)
@@ -870,13 +866,8 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             if !resultImages.isEmpty { existing.images = resultImages }
             existing.status = status
             existing.isError = existing.isError || isError
-            if isPiSubagent {
-                existing.acpTitle = nil
-                existing.acpKind = nil
-            } else {
-                if let resolvedTitle { existing.acpTitle = resolvedTitle }
-                if let resolvedKind { existing.acpKind = resolvedKind }
-            }
+            if let resolvedTitle { existing.acpTitle = resolvedTitle }
+            if let resolvedKind { existing.acpKind = resolvedKind }
             messages[location.messageIndex].tools[location.toolIndex] = existing
         } else {
             let msgIndex = ensureAssistantMessage(forTool: true, isReplaying: isReplaying)
@@ -889,8 +880,8 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
                 images: resultImages,
                 status: status,
                 isError: isError,
-                acpTitle: isHTML || isPiSubagent ? nil : resolvedTitle,
-                acpKind: isHTML || isPiSubagent ? nil : resolvedKind
+                acpTitle: isHTML ? nil : resolvedTitle,
+                acpKind: isHTML ? nil : resolvedKind
             )
             messages[msgIndex].tools.append(tool)
         }
