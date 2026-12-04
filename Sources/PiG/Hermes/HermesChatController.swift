@@ -179,7 +179,7 @@ final class HermesChatController: ObservableObject, Identifiable {
     }
 }
 
-/// Hermes reports final text only: no thinking, streaming frames, tools, or HTML widgets.
+/// Hermes reports recovered tool history and final text: no thinking, streaming frames, or HTML widgets.
 extension HermesChatController: ChatTranscriptSource {
     var visibleMessages: [ChatMessage] { Array(messages.suffix(visibleMessageLimit)) }
     var hiddenMessageCount: Int { max(0, messages.count - visibleMessageLimit) }

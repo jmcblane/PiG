@@ -167,6 +167,89 @@ enum HermesJSON {
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    static func jsonString(_ value: Any?) -> String {
+        guard let value, !(value is NSNull) else { return "" }
+        if let string = value as? String {
+            if let data = string.data(using: .utf8),
+               let parsed = try? JSONSerialization.jsonObject(with: data),
+               JSONSerialization.isValidJSONObject(parsed),
+               let pretty = try? JSONSerialization.data(withJSONObject: parsed, options: [.prettyPrinted, .sortedKeys]),
+               let formatted = String(data: pretty, encoding: .utf8) {
+                return formatted
+            }
+            return string
+        }
+        if JSONSerialization.isValidJSONObject(value),
+           let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys]),
+           let formatted = String(data: data, encoding: .utf8) {
+            return formatted
+        }
+        return String(describing: value)
+    }
+
+    static func toolCalls(in row: [String: Any], rowKey: String) -> [ToolDisplay] {
+        var rawCalls: [[String: Any]] = []
+        if let calls = row["tool_calls"] as? [[String: Any]] {
+            rawCalls.append(contentsOf: calls)
+        } else if let encoded = row["tool_calls"] as? String,
+                  let data = encoded.data(using: .utf8),
+                  let decoded = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            rawCalls.append(contentsOf: decoded)
+        }
+        if let fn = row["function_call"] as? [String: Any] {
+            rawCalls.append(fn)
+        } else if let encoded = row["function_call"] as? String,
+                  let data = encoded.data(using: .utf8),
+                  let decoded = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            rawCalls.append(decoded)
+        }
+        if rawCalls.isEmpty, let parts = row["content"] as? [[String: Any]] {
+            rawCalls.append(contentsOf: parts.filter {
+                let type = ($0["type"] as? String ?? "").lowercased()
+                return type == "tool_use" || type == "toolcall" || type == "tool_call"
+            })
+        }
+        return rawCalls.enumerated().map { index, call in
+            let function = call["function"] as? [String: Any]
+            let name = (function?["name"] as? String
+                ?? call["name"] as? String
+                ?? call["tool_name"] as? String
+                ?? call["tool"] as? String)?.nonEmptyTrimmed ?? "tool"
+            let id = (call["id"] as? String
+                ?? call["call_id"] as? String
+                ?? call["tool_call_id"] as? String)?.nonEmptyTrimmed ?? "\(rowKey):tool:\(index)"
+            let arguments = jsonString(
+                function?["arguments"]
+                    ?? call["arguments"]
+                    ?? call["args"]
+                    ?? call["input"]
+            )
+            return ToolDisplay(id: id, name: name, arguments: arguments, result: "", status: .pending, isError: false)
+        }
+    }
+
+    static func toolResult(in row: [String: Any]) -> (callID: String?, name: String?, output: String, isError: Bool) {
+        let callID = (row["tool_call_id"] as? String
+            ?? row["call_id"] as? String
+            ?? row["tool_use_id"] as? String)?.nonEmptyTrimmed
+        let name = (row["tool_name"] as? String ?? row["name"] as? String)?.nonEmptyTrimmed
+        let rawContent = row["content"] ?? row["text"] ?? row["output"] ?? row["result"]
+        var output = text(rawContent)
+        if output.isEmpty, let rawContent, !(rawContent is NSNull), !(rawContent is String) {
+            output = jsonString(rawContent)
+        }
+        let errorString = (row["error"] as? String)?.nonEmptyTrimmed
+        if output.isEmpty, let errorString { output = errorString }
+        let status = (row["status"] as? String ?? "").lowercased()
+        let isError = (row["is_error"] as? Bool == true)
+            || (row["error"] as? Bool == true)
+            || errorString != nil
+            || status == "error"
+            || status == "failed"
+        return (callID, name, output, isError)
+    }
+
     static func identifier(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")) ?? ""
     }

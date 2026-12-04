@@ -197,7 +197,7 @@ struct AgentEditorView: View {
             }
             swatches("Skin", Look.skins, $agent.look.skin)
             swatches("Hair color", Look.hairs, $agent.look.hair)
-            swatches("Shirt", Look.shirts, $agent.look.shirt)
+            swatches(agent.look.top == .dress ? "Dress" : "Shirt", Look.shirts, $agent.look.shirt)
             swatches("Pants", Look.pantsColors, $agent.look.pants)
             swatches("Shoes", Look.shoeColors, $agent.look.shoes)
             swatches("Glasses", Look.accents, $agent.look.accentColor)
@@ -498,6 +498,11 @@ struct AgentEditorView: View {
                     label: { $0 ?? "Server default" }
                 )
             }
+            SettingsToggleRow(
+                title: "Show tool calls",
+                subtitle: "Show collapsed tool history above Hermes replies.",
+                isOn: $agent.showToolCalls
+            )
         }
         .onChange(of: agent.hermes) { _, _ in probe = .idle }
         .onChange(of: apiKey) { _, _ in probe = .idle }

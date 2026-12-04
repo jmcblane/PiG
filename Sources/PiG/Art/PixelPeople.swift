@@ -69,6 +69,7 @@ enum PixelPeople {
         }
         func or(_ m: Mask) -> Mask { var r = self; for i in r.a.indices where m.a[i] { r.a[i] = true }; return r }
         func and(_ m: Mask) -> Mask { var r = self; for i in r.a.indices where !m.a[i] { r.a[i] = false }; return r }
+        func sub(_ m: Mask) -> Mask { var r = self; for i in r.a.indices where m.a[i] { r.a[i] = false }; return r }
         func keep(_ f: (Int, Int) -> Bool) -> Mask {
             var r = self
             for y in 0..<Self.H { for x in 0..<Self.W where r.a[y * Self.W + x] && !f(x, y) { r.a[y * Self.W + x] = false } }
@@ -92,7 +93,7 @@ enum PixelPeople {
 
     private static func bangY(_ x: Int) -> Int { 12 + ((x * 7) % 3 == 0 ? 1 : 0) }
 
-    private struct HairShape { var front: Mask; var back: Mask?; var bun: Mask?; var earOver = true; var buzz = false }
+    private struct HairShape { var front: Mask; var back: Mask?; var bun: Mask?; var ties: [(Int, Int)] = []; var earOver = true }
 
     private static func hair(_ style: Look.Hair, back: Bool) -> HairShape {
         let top = { Mask.e(15.5, 11.5, 10, 8.2) }
@@ -100,7 +101,10 @@ enum PixelPeople {
         if back {
             let cover = top().or(Mask.e(16, 15, 9, 8.5)).keep { x, y in !(x >= 22 && y >= 13) && y <= 21 }
             switch style {
-            case .bob: return HairShape(front: cover.or(Mask.r(7, 12, 23, 23)).or(Mask.e(15, 23, 8.5, 2.5)), earOver: false)
+            case .pigtails:
+                let tails = Mask.e(6, 15, 3.2, 4.2).or(Mask.p([(5.5, 15), (8.5, 15), (8, 24), (4.5, 25), (2.5, 21), (3, 16)]))
+                    .or(Mask.e(25, 15, 3, 4)).or(Mask.p([(23.5, 15), (26.5, 15), (27.5, 23), (25, 24.5), (23, 20)]))
+                return HairShape(front: cover, back: tails)
             case .long: return HairShape(front: cover.or(Mask.r(8, 12, 23, 31)).or(Mask.e(15.5, 31, 7.5, 3)), earOver: false)
             case .ponytail: return HairShape(front: cover, bun: Mask.r(14, 18, 17, 29).or(Mask.e(15.5, 29.5, 2.5, 2)))
             case .bun: return HairShape(front: cover, bun: Mask.e(16, 4, 4.2, 3.6))
@@ -109,16 +113,38 @@ enum PixelPeople {
                 for (a, b) in [(8.0, 12.0), (9, 7.5), (13, 5), (17, 4.5), (21, 5.5), (24, 9), (24.5, 13), (8, 17), (12, 19), (17, 20), (21, 18)] { m.ell(a, b, 4.2, 4) }
                 return HairShape(front: m.keep { x, y in !(x >= 23 && y >= 14) })
             case .spiky: return HairShape(front: cover.or(Mask.p([(9, 6), (10, 0), (13, 4), (15, -1), (18, 4), (21, 0), (22, 6)])))
-            case .buzz: return HairShape(front: cover.keep { _, y in y <= 19 }, buzz: true)
+            case .pompadour: return HairShape(front: cover.or(Mask.e(16, 5.5, 6, 3.5)))
             case .short: return HairShape(front: cover)
             }
         }
         switch style {
-        case .bob, .long:
-            let long = style == .long
-            let front = Mask.e(15.5, 12.5, 10.5, 9.5).or(Mask.r(6, 12, 12, long ? 26 : 23)).or(Mask.r(23, 12, 25, long ? 24 : 21)).keep(fringe(13, 22))
-            let backHair = long ? Mask.r(6, 20, 13, 34).or(Mask.e(9.5, 34, 3.5, 2)).or(Mask.r(22, 22, 25, 31)) : nil
-            return HairShape(front: front, back: backHair, earOver: false)
+        case .pigtails:
+            let front = Mask.e(15.5, 11.4, 9.6, 7.6)
+                .keep { x, y in y <= 17 && !(x >= 13 && x <= 24 && y >= 12) && !(x <= 11 && y > 16) }
+            let backHair = Mask.e(5.5, 14, 3.2, 4.2)
+                .or(Mask.p([(5.5, 14), (8.5, 14), (8, 23), (4.5, 24.5), (2.5, 20.5), (3, 15)]))
+                .or(Mask.e(25.5, 13.5, 2.6, 3.5))
+                .or(Mask.p([(24.5, 14), (27.5, 15), (28, 22), (25.5, 23.5), (24, 19)]))
+            return HairShape(front: front, back: backHair, ties: [(8, 12), (24, 12)], earOver: true)
+        case .long:
+            let front = Mask.e(15.5, 11.2, 9.8, 7.8)
+                .or(Mask.e(12, 6, 4.5, 3))
+                .keep { x, y in y <= 17 && !(x >= 13 && x <= 24 && y >= 11) && !(x <= 11 && y > 16) }
+            let backHair = Mask.p([(6.5, 15), (13.5, 15), (14, 34), (10, 36.5), (6.5, 34), (5.5, 24)])
+                .or(Mask.p([(21.5, 19), (25, 20), (25.5, 31), (23, 33), (21.5, 28)]))
+            return HairShape(front: front, back: backHair, earOver: true)
+        case .ponytail:
+            let front = Mask.e(15.5, 11.4, 9.6, 7.7)
+                .keep { x, y in y <= 17 && !(x >= 13 && x <= 24 && y >= 12) && !(x <= 11 && y > 16) }
+            let backHair = Mask.e(5.5, 11.5, 3.6, 4.5)
+                .or(Mask.p([(5.5, 13), (8.5, 13), (8, 22.5), (4.5, 25), (2.5, 20.5), (2.5, 14)]))
+            return HairShape(front: front, back: backHair, ties: [(8, 10)], earOver: true)
+        case .pompadour:
+            let front = Mask.e(15, 11, 9.4, 7.2)
+                .or(Mask.e(18.5, 6.2, 6.5, 3.8))
+                .or(Mask.p([(12, 7), (16, 2.5), (23.5, 3.5), (26.5, 7.5), (23.5, 10.5), (12, 10.5)]))
+                .keep { x, y in y <= 17 && !(x >= 13 && x <= 25 && y >= 11) && !(x <= 10 && y > 16) }
+            return HairShape(front: front, earOver: true)
         case .curly:
             var m = Mask()
             for (a, b, r) in [(8.0, 12.0, 4.0), (8.5, 7.5, 4), (12, 5, 4.2), (16, 4, 4.2), (20, 4.5, 4.2), (23.5, 7.5, 4), (25, 11.5, 3.2), (7, 16.5, 3.4)] { m.ell(a, b, r, r) }
@@ -128,8 +154,6 @@ enum PixelPeople {
             var shape = HairShape(front: front)
             if style == .spiky { front = front.or(Mask.p([(8, 7), (9, 1), (12, 5), (14, 0), (17, 4), (20, 0), (21, 5), (24, 2), (24, 9)])) }
             if style == .bun { shape.bun = Mask.e(11.5, 4, 4.2, 3.6) }
-            if style == .ponytail { shape.back = Mask.p([(9, 12), (11.5, 14.5), (10, 23), (7.5, 27.5), (5.5, 24), (6, 16)]) }
-            if style == .buzz { front = front.keep { x, y in y <= 8 || x <= 11 }; shape.buzz = true }
             shape.front = front
             return shape
         }
@@ -140,16 +164,22 @@ enum PixelPeople {
         let back = opt.back, seated = opt.seated, walk = opt.frame == 1, typing = opt.frame == 1
         let front = !back && !seated
         let skin = Ramp(skin: L.skin), shirt = Ramp(L.shirt), pants = Ramp(L.pants), shoes = Ramp(L.shoes)
-        let tie = Ramp(L.tie ?? "#c0392b"), white = Ramp("#f2efe8")
+        let accent = Ramp(L.accentColor), tie = Ramp(L.tie ?? "#c0392b"), white = Ramp("#f2efe8")
         let hs = hair(L.hairStyle, back: back)
-        let hairRamp = hs.buzz ? Ramp(RGBA(L.hair).mix(RGBA(L.skin), 0.35)) : Ramp(L.hair)
+        let hairRamp = Ramp(L.hair)
+        let isHoodUp = L.top == .hoodie
+        let isDress = L.top == .dress
         var layers: [Layer] = []
         func add(_ m: Mask, _ r: Ramp, contour: Bool = true, shade: Shade = .edge, force: KeyPath<Ramp, RGBA>? = nil, hair: Bool = false) {
             layers.append(Layer(mask: m, ramp: r, contour: contour, shade: shade, force: force, hair: hair))
         }
         let head = Mask.e(16, 14, 9, 9).or(Mask.e(18, 18.5, 7, 5.5))
 
-        if let b = hs.back { add(b, hairRamp, shade: .sphere(cx: 10, cy: 22, rx: 8, ry: 14)) }
+        if isHoodUp {
+            add(Mask.e(15.5, 14.5, 11.4, 11.2), shirt, shade: .sphere(cx: 12, cy: 10, rx: 12, ry: 12))
+        } else if let b = hs.back {
+            add(b, hairRamp, shade: .sphere(cx: 10, cy: 22, rx: 8, ry: 14))
+        }
         // far arm (behind torso)
         if seated { add(Mask.p([(9, 27), (12, 27), (12, 34), (9, 34)]), shirt, force: \.d) }
         else if front { add(Mask.p([(21, 27), (24, 27.5), (25, 36), (22, 36)]), shirt, force: \.d); add(Mask.e(23.5, 37, 2, 2), skin, force: \.d) }
@@ -164,21 +194,39 @@ enum PixelPeople {
                 if walk { p = p.or(Mask.r(10, 40, 14, 45)).or(Mask.r(18, 40, 22, 46)); s.rect(9, 44, 14, 46); s.rect(17, 46, 22, 48) }
                 else { p = p.or(Mask.r(11, 40, 15, 46)).or(Mask.r(17, 40, 21, 46)); s.rect(10, 45, 15, 47); s.rect(16, 46, 22, 48) }
             }
-            add(p, pants)
+            add(p, isDress ? skin : pants)
             add(s, shoes)
         }
-        // neck, torso, hood
+        // neck, torso / dress, hood cowl
         add(Mask.r(15, 22, 19, 26), skin, contour: false, force: \.d)
-        add(Mask.p([(9, 27.5), (11, 25), (22, 25), (24, 27.5), (23, 38.5), (10, 38.5)]), shirt, shade: .sphere(cx: 13, cy: 27, rx: 13, ry: 14))
-        if L.top == .hoodie { add(back ? Mask.e(16, 27, 7, 3.6) : Mask.e(13, 25.5, 5.5, 2.4), shirt, force: \.d) }
-        // head, beard, hair, ear
+        if isDress && !seated {
+            let dressMask = Mask.p([(10, 27.5), (11.5, 25), (21.5, 25), (23, 27.5), (22, 33.5), (25.5, 44.5), (8, 45), (11, 33.5)])
+            add(dressMask, shirt, shade: .sphere(cx: 13, cy: 30, rx: 14, ry: 18))
+        } else {
+            add(Mask.p([(9, 27.5), (11, 25), (22, 25), (24, 27.5), (23, 38.5), (10, 38.5)]), shirt, shade: .sphere(cx: 13, cy: 27, rx: 13, ry: 14))
+        }
+        if isHoodUp {
+            add(back ? Mask.e(16, 26.5, 7.5, 3.2) : Mask.e(16.5, 25.8, 7.5, 3.0), shirt)
+        }
+        // head, beard, hair / hood rim, ear
         add(head, skin, shade: .face)
         if L.accessory == .beard && !back {
             add(Mask.e(19, 20.5, 6.8, 4).and(head).keep { _, y in y >= 18 }, hairRamp, shade: .sphere(cx: 16, cy: 18, rx: 9, ry: 6))
         }
-        if let bun = hs.bun { add(bun, hairRamp, shade: .sphere(cx: 11, cy: 2, rx: 6, ry: 6)) }
-        add(hs.front, hairRamp, shade: .sphere(cx: 13, cy: 8, rx: 12, ry: 12), hair: true)
-        if hs.earOver { add(back ? Mask.e(21.5, 15.5, 1.8, 2.6) : Mask.e(11, 15.5, 1.9, 2.7), skin, force: \.b) }
+        if isHoodUp {
+            if back {
+                add(Mask.e(15.5, 14.5, 11.4, 11.2), shirt, shade: .sphere(cx: 12, cy: 10, rx: 12, ry: 12))
+            } else {
+                let peek = Mask.p([(12, 9), (23, 9), (22, 12.5), (18, 11.5), (13, 13)])
+                add(peek, hairRamp, contour: false, shade: .sphere(cx: 14, cy: 9, rx: 8, ry: 5))
+                let rim = Mask.e(15.5, 14.5, 11.4, 11.2).sub(Mask.e(17.8, 15.5, 7.4, 7.6))
+                add(rim, shirt, shade: .sphere(cx: 11, cy: 10, rx: 11, ry: 11))
+            }
+        } else {
+            if let bun = hs.bun { add(bun, hairRamp, shade: .sphere(cx: 11, cy: 2, rx: 6, ry: 6)) }
+            add(hs.front, hairRamp, shade: .sphere(cx: 13, cy: 8, rx: 12, ry: 12), hair: true)
+            if hs.earOver { add(back ? Mask.e(21.5, 15.5, 1.8, 2.6) : Mask.e(11, 15.5, 1.9, 2.7), skin, force: \.b) }
+        }
         // near arm + hand
         if seated {
             let t = typing ? 1.0 : 0
@@ -226,13 +274,34 @@ enum PixelPeople {
         } }
         func put(_ x: Int, _ y: Int, _ c: RGBA) { if x >= 0 && y >= 0 && x < W && y < H { col[y * W + x] = c } }
 
+        // hair ties (ponytail / pigtails)
+        if !back && !isHoodUp {
+            for (tx, ty) in hs.ties {
+                put(tx, ty, accent.b); put(tx + 1, ty, accent.d)
+                if L.hairStyle == .ponytail { put(tx, ty + 1, accent.d) }
+            }
+        }
+
         // torso details
         if !back {
             if L.top == .collar || L.tie != nil {
                 put(16, 25, white.b); put(17, 25, white.b); put(17, 26, white.d); put(20, 25, white.b); put(19, 25, white.b); put(19, 26, white.d); put(18, 25, skin.d)
-            } else if L.top == .hoodie {
-                for (x, y, c) in [(17, 27, white.d), (17, 28, white.d), (17, 29, white.b), (20, 27, white.d), (20, 28, white.d), (20, 29, white.b)] { put(x, y, c) }
-                put(18, 25, skin.d); put(19, 25, skin.d)
+            } else if isHoodUp {
+                for x in [16, 20] {
+                    for y in 28...31 { put(x, y, y == 31 ? white.d : white.b) }
+                }
+                for x in 14...21 { put(x, 33, shirt.d2) }
+                put(13, 34, shirt.d2); put(13, 35, shirt.d2); put(22, 34, shirt.d2); put(22, 35, shirt.d2)
+                for x in 14...21 { put(x, 36, shirt.d) }
+                for x in 11...22 { put(x, 38, x % 2 == 0 ? shirt.d2 : shirt.d) }
+            } else if isDress {
+                for x in 16...20 { put(x, 25, skin.d) }
+                put(17, 26, skin.b); put(18, 26, skin.b); put(19, 26, skin.d)
+                for x in 12...21 { put(x, 33, shirt.d) }
+                if !seated {
+                    for y in 35...43 { put(14, y, shirt.d); put(19, y, shirt.d) }
+                    for x in 9...24 { put(x, 44, shirt.d2) }
+                }
             } else {
                 for x in 16...20 { put(x, 25, skin.d) }
                 put(17, 26, skin.b); put(18, 26, skin.b); put(19, 26, skin.d)
@@ -253,7 +322,7 @@ enum PixelPeople {
             for ex in [16, 21] { for y in 14...16 { put(ex, y, eye); put(ex + 1, y, eye) }; put(ex, 14, RGBA(255, 255, 255)) }
             put(20, 17, skin.d)
             let blush = RGBA(L.skin).mix(RGBA("#ff6b81"), 0.38), mouth = RGBA("#7a3036")
-            if L.accessory != .beard { put(15, 18, blush); put(16, 18, blush); if hs.earOver { put(22, 18, blush); put(23, 18, blush) } }
+            if L.accessory != .beard { put(15, 18, blush); put(16, 18, blush); if hs.earOver || isHoodUp { put(22, 18, blush); put(23, 18, blush) } }
             put(19, 19, mouth); put(20, 19, mouth)
             if L.happy { put(18, 18, mouth); put(21, 18, mouth) }
             if L.accessory == .glasses {

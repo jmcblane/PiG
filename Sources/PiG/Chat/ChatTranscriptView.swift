@@ -89,10 +89,36 @@ struct ChatScrollView<Controller: ChatTranscriptSource>: View {
         Task { await session.revealMessage(entryID: messageID) }
     }
 
+    private var showToolCalls: Bool {
+        guard let hermes = controller as? HermesChatController else { return true }
+        return model.agent(withID: hermes.agentID)?.showToolCalls ?? true
+    }
+
+    private var displayedMessages: [ChatMessage] {
+        showToolCalls ? controller.messages : Self.hidingToolCalls(controller.messages)
+    }
+
+    private var displayedVisibleMessages: [ChatMessage] {
+        showToolCalls ? controller.visibleMessages : Self.hidingToolCalls(controller.visibleMessages)
+    }
+
+    private static func hidingToolCalls(_ messages: [ChatMessage]) -> [ChatMessage] {
+        messages.compactMap { message in
+            if message.role == .assistant,
+               message.stopReason == "toolUse" || (!message.tools.isEmpty && message.text.isEmpty) {
+                return nil
+            }
+            guard !message.tools.isEmpty else { return message }
+            var copy = message
+            copy.tools = []
+            return copy
+        }
+    }
+
     private var transcriptPresentation: TranscriptToolPresentation {
         TranscriptToolPresentation(
-            messages: controller.messages,
-            visibleMessages: controller.visibleMessages,
+            messages: displayedMessages,
+            visibleMessages: displayedVisibleMessages,
             isAgentActive: controller.isWorking,
             showThinkingTraces: model.showThinkingTraces,
             backgroundJobTools: controller.backgroundJobTools,
@@ -239,6 +265,7 @@ struct ChatScrollView<Controller: ChatTranscriptSource>: View {
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -6)))
                         .onChange(of: find.query) { _, _ in scheduleFind(queryChanged: true) }
                         .onChange(of: controller.messages, initial: true) { _, _ in scheduleFind() }
+                        .onChange(of: showToolCalls) { _, _ in scheduleFind() }
                         .onChange(of: theme) { _, _ in scheduleFind() }
                         .onChange(of: model.textStyle) { _, _ in scheduleFind() }
                 }
@@ -271,7 +298,7 @@ struct ChatScrollView<Controller: ChatTranscriptSource>: View {
 private extension ChatScrollView {
     func scheduleFind(queryChanged: Bool = false) {
         find.scheduleRefresh(queryChanged: queryChanged) {
-            find.refresh(messages: controller.messages, theme: theme, textStyle: model.textStyle,
+            find.refresh(messages: displayedMessages, theme: theme, textStyle: model.textStyle,
                          projectPath: controller.transcriptProjectPath)
         }
     }

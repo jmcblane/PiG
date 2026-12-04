@@ -189,6 +189,17 @@ struct HermesAPI {
         return URLSession(configuration: config, delegate: HermesHTTPDelegate(), delegateQueue: nil)
     }()
 
+    /// Long-lived session for SSE streams; cancelled explicitly when the run ends.
+    private static let streamSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 300
+        config.timeoutIntervalForResource = 0
+        return URLSession(configuration: config, delegate: HermesHTTPDelegate(), delegateQueue: nil)
+    }()
+
     func urlRequest(_ method: String, _ path: String, body: [String: Any]? = nil,
                     idempotencyKey: String? = nil) async throws -> URLRequest {
         try connection.validate()
@@ -215,21 +226,35 @@ struct HermesAPI {
     func events(_ path: String, onEvent: @escaping @MainActor ([String: Any]) -> Void) async throws {
         var request = try await urlRequest("GET", path)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        let (bytes, response) = try await Self.session.bytes(for: request)
+        let (bytes, response) = try await Self.streamSession.bytes(for: request)
         guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
             throw HermesError.message("Hermes event stream unavailable; using status polling.")
         }
         var eventType = ""
         var payload = ""
-        for try await line in bytes.lines {
-            try Task.checkCancellation()
-            guard line.utf8.count < 1_048_576 else { throw HermesError.message("Hermes event exceeded the stream limit.") }
-            if line.isEmpty {
-                if let data = payload.data(using: .utf8), var event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-                    if event["type"] == nil && !eventType.isEmpty { event["type"] = eventType }
-                    await onEvent(event)
-                }
-                eventType = ""; payload = ""
+        var lineBytes: [UInt8] = []
+        lineBytes.reserveCapacity(1024)
+
+        func flushEvent() async {
+            guard !payload.isEmpty else { eventType = ""; return }
+            if let data = payload.data(using: .utf8),
+               var event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                if event["type"] == nil && !eventType.isEmpty { event["type"] = eventType }
+                await onEvent(event)
+            }
+            eventType = ""
+            payload = ""
+        }
+
+        func handleLine(_ raw: [UInt8]) async throws {
+            let trimmed = raw.last == 0x0D ? Array(raw.dropLast()) : raw
+            if trimmed.isEmpty {
+                await flushEvent()
+                return
+            }
+            let line = String(decoding: trimmed, as: UTF8.self)
+            if line.hasPrefix(":") {
+                return
             } else if line.hasPrefix("event:") {
                 eventType = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("data:") {
@@ -238,6 +263,23 @@ struct HermesAPI {
                 guard payload.utf8.count < 1_048_576 else { throw HermesError.message("Hermes event exceeded the stream limit.") }
             }
         }
+
+        // Read raw bytes instead of `bytes.lines`: Swift's AsyncLineSequence skips empty lines,
+        // which are the SSE event delimiters.
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            if byte == 0x0A {
+                try await handleLine(lineBytes)
+                lineBytes.removeAll(keepingCapacity: true)
+            } else {
+                lineBytes.append(byte)
+                guard lineBytes.count < 1_048_576 else { throw HermesError.message("Hermes event exceeded the stream limit.") }
+            }
+        }
+        if !lineBytes.isEmpty {
+            try await handleLine(lineBytes)
+        }
+        await flushEvent()
     }
 
     /// Stage the entire oldest-first transcript before the caller replaces its offline cache.

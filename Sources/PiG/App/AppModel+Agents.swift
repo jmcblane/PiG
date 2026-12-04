@@ -273,7 +273,7 @@ extension AppModel {
         guard notificationsEnabled else { return }
         let content = UNMutableNotificationContent()
         content.title = "\(agent.name) finished"
-        content.body = hermesControllers[chatID]?.messages.last { $0.role == .assistant && !$0.text.isEmpty }?.text.oneLine(max: 120) ?? "Reply ready."
+        content.body = hermesControllers[chatID]?.messages.last { $0.role == .assistant && $0.stopReason != "toolUse" && !$0.text.isEmpty }?.text.oneLine(max: 120) ?? "Reply ready."
         content.sound = .default
         content.userInfo = ["agentID": agent.id, "hermesChatID": chatID]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "PiG.hermesFinished.\(chatID).\(UUID().uuidString)", content: content, trigger: nil))

@@ -3,8 +3,25 @@ import Foundation
 /// Appearance of a pixel person. Colors are hex strings ("#rrggbb").
 /// Same shape as PiAgents' `Look`, so imported agents keep their appearance.
 struct Look: Codable, Hashable {
-    enum Hair: String, Codable, CaseIterable { case short, bob, long, bun, curly, ponytail, spiky, buzz }
-    enum Top: String, Codable, CaseIterable { case tee, collar, hoodie }
+    enum Hair: String, Codable, CaseIterable {
+        case short, pigtails, long, bun, curly, ponytail, spiky, pompadour
+
+        init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            switch raw {
+            case "bob": self = .pigtails
+            case "buzz": self = .pompadour
+            default:
+                guard let value = Self(rawValue: raw) else {
+                    throw DecodingError.dataCorrupted(
+                        DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Unknown hair style: \(raw)")
+                    )
+                }
+                self = value
+            }
+        }
+    }
+    enum Top: String, Codable, CaseIterable { case tee, collar, hoodie, dress }
     enum Accessory: String, Codable, CaseIterable { case none, glasses, beard }
 
     var skin: String
@@ -28,7 +45,7 @@ struct Look: Codable, Hashable {
 
     static func random() -> Look {
         let accessories: [Accessory] = [.none, .none, .none, .glasses, .glasses, .beard]
-        let tops: [Top] = [.tee, .tee, .collar, .hoodie]
+        let tops: [Top] = [.tee, .tee, .collar, .hoodie, .dress]
         return Look(
             skin: skins.randomElement()!, hair: hairs.randomElement()!,
             shirt: shirts.randomElement()!, pants: pantsColors.randomElement()!,
@@ -83,6 +100,8 @@ struct Agent: Codable, Hashable, Identifiable {
 
     // Hermes
     var hermes: HermesConnection?
+    /// Whether collapsed tool history is shown in Hermes chats. Defaults to true.
+    var showToolCalls: Bool
 
     init(
         id: String = String(UUID().uuidString.prefix(8)).lowercased(),
@@ -95,7 +114,8 @@ struct Agent: Codable, Hashable, Identifiable {
         thinking: String? = nil,
         skills: [String] = [],
         extensions: [String]? = nil,
-        hermes: HermesConnection? = nil
+        hermes: HermesConnection? = nil,
+        showToolCalls: Bool = true
     ) {
         self.id = id
         self.name = name
@@ -108,10 +128,11 @@ struct Agent: Codable, Hashable, Identifiable {
         self.skills = skills
         self.extensions = extensions
         self.hermes = hermes
+        self.showToolCalls = showToolCalls
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, role, look, backend, projectPath, modelID, thinking, skills, extensions, hermes
+        case id, name, role, look, backend, projectPath, modelID, thinking, skills, extensions, hermes, showToolCalls
     }
 
     init(from decoder: Decoder) throws {
@@ -127,6 +148,7 @@ struct Agent: Codable, Hashable, Identifiable {
         skills = try c.decodeIfPresent([String].self, forKey: .skills) ?? []
         extensions = try c.decodeIfPresent([String].self, forKey: .extensions)
         hermes = try c.decodeIfPresent(HermesConnection.self, forKey: .hermes)
+        showToolCalls = try c.decodeIfPresent(Bool.self, forKey: .showToolCalls) ?? true
     }
 
     /// Working directory for pi agents.

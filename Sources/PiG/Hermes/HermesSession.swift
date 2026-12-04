@@ -63,7 +63,16 @@ final class HermesSession {
             return
         }
         busy = true
-        defer { busy = false; if !stopped { startMonitoring() } }
+        defer {
+            busy = false
+            if !stopped {
+                if journal.runID != nil || journal.pending != nil {
+                    wakeMonitor()
+                } else {
+                    startMonitoring()
+                }
+            }
+        }
         do {
             if let runID = journal.runID {
                 guard journal.terminalStatus == nil else {
@@ -165,6 +174,12 @@ final class HermesSession {
     }
     private func runPath(_ id: String) -> String { "/v1/runs/" + HermesJSON.identifier(id) }
 
+    private func wakeMonitor() {
+        monitor?.cancel()
+        monitor = nil
+        startMonitoring()
+    }
+
     private func startMonitoring() {
         guard monitor == nil, !stopped, cacheError == nil else { return }
         monitor = Task { [weak self] in
@@ -247,6 +262,7 @@ final class HermesSession {
         journal.terminalStatus = nil
         try persist()
         status = .working
+        startEvents(id)
     }
 
     private func poll(_ runID: String) async throws {
@@ -308,13 +324,21 @@ final class HermesSession {
 
     private func processFeedback(_ event: [String: Any]) {
         let payload = event["data"] as? [String: Any] ?? event
-        let type = (event["type"] as? String ?? event["event"] as? String ?? payload["type"] as? String ?? "").lowercased()
+        let type = (event["type"] as? String
+            ?? event["event"] as? String
+            ?? event["event_type"] as? String
+            ?? payload["type"] as? String
+            ?? payload["event_type"] as? String
+            ?? "").lowercased()
         if type.contains("tool") && (type.contains("start") || type.contains("call")) {
-            tool = payload["tool"] as? String ?? payload["tool_name"] as? String
-                ?? payload["toolName"] as? String ?? payload["name"] as? String
+            tool = payload["tool"] as? String
+                ?? (payload["tool"] as? [String: Any])?["name"] as? String
+                ?? payload["tool_name"] as? String
+                ?? payload["toolName"] as? String
+                ?? payload["name"] as? String
         }
         if type.contains("tool") && (type.contains("end") || type.contains("result") || type.contains("complete")) { tool = nil }
-        if let current = payload["current_tool"] as? String { tool = current }
+        if let current = payload["current_tool"] as? String { tool = current.nonEmptyTrimmed }
         if type.contains("approval") && ["resolved", "response", "decision", "granted", "denied"].contains(where: { type.contains($0) }) {
             let id = payload["request_id"] as? String
             if id == nil || id == prompt?.id { prompt = nil; status = .working }
@@ -359,46 +383,145 @@ final class HermesSession {
             next.historyKeys = []
             next.sessionID = history.sessionID
         }
-        // Filter across page boundaries: only the last assistant text between users is mail.
-        var visible: [(Int, [String: Any])] = []
-        var lastAssistant: (Int, [String: Any])?
-        for (index, row) in history.rows.enumerated() {
-            let role = row["role"] as? String ?? ""
-            if role == "user" {
-                if let lastAssistant { visible.append(lastAssistant) }
-                lastAssistant = nil
-                visible.append((index, row))
-            } else if role == "assistant" {
-                let hasCalls = !(row["tool_calls"] as? [Any] ?? []).isEmpty
-                let hasFunction = row["function_call"] != nil && !(row["function_call"] is NSNull)
-                if hasCalls || hasFunction || row["finish_reason"] as? String == "tool_calls" {
-                    lastAssistant = nil
-                } else if !HermesJSON.text(row["content"] ?? row["text"]).isEmpty {
-                    lastAssistant = (index, row)
-                }
-            } else if role == "tool" || role == "function" {
-                lastAssistant = nil
-            }
-        }
-        if let lastAssistant { visible.append(lastAssistant) }
-
         let oldMessages = next.messages.dropFirst(next.historyPrefix?.count ?? 0)
         let oldByKey = Dictionary(zip(next.historyKeys, oldMessages), uniquingKeysWith: { first, _ in first })
         var previousKeys = Set(next.historyKeys)
         var recovered: [ChatMessage] = []
         var keys: [String] = []
-        for (index, row) in visible {
-            let role = row["role"] as? String ?? ""
-            let text = HermesJSON.text(row["content"] ?? row["text"])
-            guard !text.isEmpty, let key = HermesJSON.messageID(row["id"]) else { continue }
-            // Migrate earlier caches that used a content/index fallback for integer IDs.
-            let legacyKey = "\(index):\(role):\(text)"
-            let old = oldByKey[key] ?? oldByKey[legacyKey]
-            if old != nil { previousKeys.insert(key) }
-            let time = Self.timestamp(row["timestamp"] ?? row["created_at"]) ?? old?.timestamp ?? .now
-            recovered.append(ChatMessage(id: old?.id ?? UUID().uuidString, role: role == "user" ? .user : .assistant, text: text, timestamp: time))
-            keys.append(key)
+
+        struct PendingEntry {
+            var key: String
+            var message: ChatMessage
         }
+
+        var turnTools: [PendingEntry] = []
+        var lastAssistant: (key: String, legacyKey: String, text: String, timestamp: Date?)?
+
+        func resolveOld(key: String, legacyKey: String?) -> ChatMessage? {
+            let old = oldByKey[key] ?? legacyKey.flatMap { oldByKey[$0] }
+            if old != nil { previousKeys.insert(key) }
+            return old
+        }
+
+        func demoteLastAssistant() {
+            guard let earlier = lastAssistant else { return }
+            lastAssistant = nil
+            let old = resolveOld(key: earlier.key, legacyKey: earlier.legacyKey)
+            let time = earlier.timestamp ?? old?.timestamp ?? .now
+            turnTools.append(PendingEntry(
+                key: earlier.key,
+                message: ChatMessage(id: old?.id ?? UUID().uuidString, role: .assistant, text: earlier.text, timestamp: time, stopReason: "toolUse")
+            ))
+        }
+
+        func applyToolResult(_ res: (callID: String?, name: String?, output: String, isError: Bool),
+                             key: String, timestamp: Date?) {
+            let status: ToolStatus = res.isError ? .failed : .succeeded
+            if let callID = res.callID {
+                for i in turnTools.indices.reversed() {
+                    if let j = turnTools[i].message.tools.lastIndex(where: { $0.id == callID }) {
+                        turnTools[i].message.tools[j].result = res.output
+                        turnTools[i].message.tools[j].status = status
+                        turnTools[i].message.tools[j].isError = res.isError
+                        return
+                    }
+                }
+            }
+            if let name = res.name {
+                for i in turnTools.indices {
+                    if let j = turnTools[i].message.tools.firstIndex(where: { $0.status == .pending && $0.name == name }) {
+                        turnTools[i].message.tools[j].result = res.output
+                        turnTools[i].message.tools[j].status = status
+                        turnTools[i].message.tools[j].isError = res.isError
+                        return
+                    }
+                }
+            }
+            for i in turnTools.indices {
+                if let j = turnTools[i].message.tools.firstIndex(where: { $0.status == .pending }) {
+                    turnTools[i].message.tools[j].result = res.output
+                    turnTools[i].message.tools[j].status = status
+                    turnTools[i].message.tools[j].isError = res.isError
+                    return
+                }
+            }
+            let old = resolveOld(key: key, legacyKey: nil)
+            let time = timestamp ?? old?.timestamp ?? .now
+            let tool = ToolDisplay(
+                id: res.callID ?? "\(key):result",
+                name: res.name ?? "tool",
+                arguments: "",
+                result: res.output,
+                status: status,
+                isError: res.isError
+            )
+            turnTools.append(PendingEntry(
+                key: key,
+                message: ChatMessage(id: old?.id ?? UUID().uuidString, role: .assistant, text: "", tools: [tool], timestamp: time, stopReason: "toolUse")
+            ))
+        }
+
+        func flushTurn() {
+            if lastAssistant != nil {
+                for i in turnTools.indices {
+                    for j in turnTools[i].message.tools.indices where turnTools[i].message.tools[j].status == .pending {
+                        turnTools[i].message.tools[j].status = .succeeded
+                    }
+                }
+            }
+            for entry in turnTools {
+                recovered.append(entry.message)
+                keys.append(entry.key)
+            }
+            if let final = lastAssistant {
+                let old = resolveOld(key: final.key, legacyKey: final.legacyKey)
+                let time = final.timestamp ?? old?.timestamp ?? .now
+                recovered.append(ChatMessage(id: old?.id ?? UUID().uuidString, role: .assistant, text: final.text, timestamp: time, stopReason: "stop"))
+                keys.append(final.key)
+            }
+            turnTools.removeAll()
+            lastAssistant = nil
+        }
+
+        for (index, row) in history.rows.enumerated() {
+            let role = row["role"] as? String ?? ""
+            guard let key = HermesJSON.messageID(row["id"]) else { continue }
+            let rowTimestamp = Self.timestamp(row["timestamp"] ?? row["created_at"])
+            if role == "user" {
+                flushTurn()
+                let text = HermesJSON.text(row["content"] ?? row["text"])
+                guard !text.isEmpty else { continue }
+                // Migrate earlier caches that used a content/index fallback for integer IDs.
+                let legacyKey = "\(index):\(role):\(text)"
+                let old = resolveOld(key: key, legacyKey: legacyKey)
+                let time = rowTimestamp ?? old?.timestamp ?? .now
+                recovered.append(ChatMessage(id: old?.id ?? UUID().uuidString, role: .user, text: text, timestamp: time))
+                keys.append(key)
+            } else if role == "assistant" {
+                let calls = HermesJSON.toolCalls(in: row, rowKey: key)
+                let hasFunction = row["function_call"] != nil && !(row["function_call"] is NSNull)
+                let isToolStep = !calls.isEmpty || hasFunction || row["finish_reason"] as? String == "tool_calls"
+                let text = HermesJSON.text(row["content"] ?? row["text"])
+                if isToolStep {
+                    demoteLastAssistant()
+                    if !calls.isEmpty || !text.isEmpty {
+                        let old = resolveOld(key: key, legacyKey: nil)
+                        let time = rowTimestamp ?? old?.timestamp ?? .now
+                        turnTools.append(PendingEntry(
+                            key: key,
+                            message: ChatMessage(id: old?.id ?? UUID().uuidString, role: .assistant, text: text, tools: calls, timestamp: time, stopReason: "toolUse")
+                        ))
+                    }
+                } else if !text.isEmpty {
+                    lastAssistant = (key, "\(index):\(role):\(text)", text, rowTimestamp)
+                }
+            } else if role == "tool" || role == "function" {
+                demoteLastAssistant()
+                applyToolResult(HermesJSON.toolResult(in: row), key: key, timestamp: rowTimestamp)
+            }
+        }
+        flushTurn()
+
         // Never erase the offline cache when a fresh endpoint returns an unexpectedly empty history.
         let succeeded = ["completed", "complete", "succeeded", "success", "done"].contains(journal.terminalStatus ?? "")
         if recovered.isEmpty && !journal.messages.isEmpty {
@@ -406,7 +529,7 @@ final class HermesSession {
             return nil
         }
         if reply, succeeded,
-           recovered.last?.role != .assistant {
+           recovered.last.map(Self.isFinalAssistantReply) != true {
             throw HermesError.message("Hermes final reply has not appeared in history yet. The run ID is retained for recovery.")
         }
         var prefix = next.historyPrefix ?? []
@@ -414,14 +537,19 @@ final class HermesSession {
         if next.historyKeys.isEmpty && !prefix.isEmpty {
             // Rotated sessions can carry a suffix of the old transcript. Keep it once.
             for count in stride(from: min(prefix.count, recovered.count), through: 1, by: -1) {
-                if zip(prefix.suffix(count), recovered.prefix(count)).allSatisfy({ $0.role == $1.role && $0.text == $1.text }) {
+                if zip(prefix.suffix(count), recovered.prefix(count)).allSatisfy({
+                    $0.role == $1.role && $0.text == $1.text && $0.tools.map(\.id) == $1.tools.map(\.id)
+                }) {
                     overlap = count
                     prefix.removeLast(count)
                     break
                 }
             }
         }
-        let newReply = reply ? Array(zip(keys, recovered)).dropFirst(overlap).last(where: { !previousKeys.contains($0.0) && $0.1.role == .assistant })?.1.text : nil
+        let newReply = reply
+            ? Array(zip(keys, recovered)).dropFirst(overlap)
+                .last(where: { !previousKeys.contains($0.0) && Self.isFinalAssistantReply($0.1) })?.1.text
+            : nil
         if reply && succeeded && newReply == nil && journal.recoveredRunID != journal.runID {
             throw HermesError.message("Hermes has completed, but its new reply is not in history yet. Recovery will retry without resending the run.")
         }
@@ -440,6 +568,10 @@ final class HermesSession {
         journal.historyPrefix = journal.messages
         journal.historyKeys = []
         journal.sessionID = id
+    }
+
+    private static func isFinalAssistantReply(_ message: ChatMessage) -> Bool {
+        message.role == .assistant && message.stopReason != "toolUse" && !message.text.isEmpty
     }
 
     private static func timestamp(_ value: Any?) -> Date? {
