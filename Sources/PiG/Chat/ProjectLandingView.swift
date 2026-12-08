@@ -89,19 +89,14 @@ struct ChatTabContent: View {
     }
 }
 
-/// Unified new-chat landing: a two-column launcher (scrollable destinations on the left,
-/// selected destination header + recent history on the right) anchored above the composer.
+/// New-chat landing: a prompt in the empty space, recent chats for the destination above
+/// the composer, and a destination chip in the composer toolbar.
 private struct NewChatHomeView: View {
     @Environment(\.appTheme) private var appTheme
     @EnvironmentObject private var model: AppModel
     @ObservedObject var landingDraft: LandingDraft
 
-    @State private var searchText = ""
-    @State private var hoveredHeader: String?
-
-    private var normalizedSearch: String {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
+    @State private var showsMoreRecent = false
 
     private var isQuickChatSelected: Bool {
         model.selectedAgent == nil && (model.composingQuickChat || model.selectedProjectPath.map(model.isQuickChatsProject) == true)
@@ -110,6 +105,272 @@ private struct NewChatHomeView: View {
     private var activeProjectPath: String? {
         guard model.selectedAgent == nil, !isQuickChatSelected, let path = model.selectedProjectPath else { return nil }
         return path
+    }
+
+    private var destinationKey: String {
+        model.selectedAgent?.id ?? activeProjectPath ?? "quick"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 16)
+            Text("Ready when you are.")
+                .font(AppFonts.heading(22, weight: .semibold))
+                .foregroundStyle(appTheme.text)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            Spacer(minLength: 16)
+            recentStrip
+                .padding(.horizontal, 16)
+                .frame(maxWidth: 760)
+            composerSection
+                .layoutPriority(1)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .onAppear {
+            if model.selectedAgent == nil && model.selectedProjectPath == nil {
+                model.showNewChatHome(quickChat: true)
+            } else if model.selectedAgent == nil {
+                model.prepareLandingDraft()
+                if let path = activeProjectPath {
+                    model.refreshACPSessions(forProjectPath: path)
+                }
+            }
+        }
+        .onChange(of: activeProjectPath) { _, path in
+            if let path {
+                model.refreshACPSessions(forProjectPath: path)
+            }
+        }
+        .onChange(of: destinationKey) { _, _ in
+            showsMoreRecent = false
+        }
+    }
+
+    // MARK: - Recent chats
+
+    private var recentItems: [NewChatRecent] {
+        if let agent = model.selectedAgent {
+            if agent.backend == .pi {
+                return model.recentSessions(forAgentID: agent.id, limit: 6).map(NewChatRecent.session)
+            }
+            return model.recentHermesChats(forAgentID: agent.id, limit: 6).map(NewChatRecent.hermes)
+        }
+        guard let path = activeProjectPath else { return [] }
+        let items = model.recentSessions(forProjectPath: path, limit: 6).map(NewChatRecent.session)
+            + model.recentACPSessions(forProjectPath: path, limit: 6).map(NewChatRecent.acp)
+        return Array(items.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }.prefix(6))
+    }
+
+    @ViewBuilder private var recentStrip: some View {
+        let items = recentItems
+        if let latest = items.first {
+            let rest = Array(items.dropFirst())
+            VStack(spacing: 1) {
+                if showsMoreRecent {
+                    ForEach(rest) { item in
+                        recentRow(item)
+                    }
+                    Button {
+                        NotificationCenter.default.post(name: .pigOpenPalette, object: PaletteScope.sessions.rawValue)
+                    } label: {
+                        Text("All chats ⇧⌘F")
+                            .font(AppFonts.ui(11.5))
+                            .foregroundStyle(appTheme.brass)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                ContinueRecentRow(
+                    title: latest.title,
+                    timestamp: latest.date?.sidebarLabel,
+                    moreCount: rest.count,
+                    showsMore: $showsMoreRecent,
+                    open: { open(latest) }
+                )
+                .contextMenu {
+                    if case .session(let summary) = latest {
+                        SessionSummaryContextMenu(summary: summary)
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+
+    @ViewBuilder private func recentRow(_ item: NewChatRecent) -> some View {
+        switch item {
+        case .session(let summary):
+            CompactSessionRow(summary: summary)
+        case .hermes(let chat):
+            CompactRecentRow(title: chat.title, timestamp: chat.lastActivity.sidebarLabel) {
+                model.selectHermesChat(agentID: chat.agentID, chatID: chat.id)
+            }
+        case .acp(let summary):
+            ACPRecentSessionRow(summary: summary) {
+                model.openACPSession(summary)
+            }
+        }
+    }
+
+    private func open(_ item: NewChatRecent) {
+        switch item {
+        case .session(let summary): model.selectSession(summary)
+        case .hermes(let chat): model.selectHermesChat(agentID: chat.agentID, chatID: chat.id)
+        case .acp(let summary): model.openACPSession(summary)
+        }
+    }
+
+    // MARK: - Composer
+
+    private var destinationPicker: AnyView {
+        AnyView(NewChatDestinationPicker(
+            isQuickChatSelected: isQuickChatSelected,
+            activeProjectPath: activeProjectPath
+        ))
+    }
+
+    @ViewBuilder private var composerSection: some View {
+        if let agent = model.selectedAgent, agent.backend == .hermes {
+            if let controller = model.hermesLandingDraftController {
+                HermesComposerView(
+                    controller: controller,
+                    draft: $landingDraft.text,
+                    beforeSubmit: { model.activateHermesLandingDraft(controller) },
+                    toolbarLeading: destinationPicker
+                )
+                .frame(maxWidth: 760)
+            } else {
+                SignalMarchLoadingLabel(text: "Loading composer…")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+            }
+        } else if let controller = model.landingDraftController {
+            ComposerView(
+                controller: controller,
+                draft: $landingDraft.text,
+                imageAttachments: $landingDraft.images,
+                beforeSubmit: { model.activateLandingDraft(controller) },
+                focusOnAppear: true,
+                showsLandingResources: isQuickChatSelected || activeProjectPath != nil,
+                toolbarLeading: destinationPicker
+            )
+        } else {
+            SignalMarchLoadingLabel(text: "Loading composer…")
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
+        }
+    }
+}
+
+private enum NewChatRecent: Identifiable {
+    case session(SessionSummary)
+    case hermes(HermesChatRecord)
+    case acp(ACPSessionSummary)
+
+    var id: String {
+        switch self {
+        case .session(let summary): "session:\(summary.id)"
+        case .hermes(let chat): "hermes:\(chat.id)"
+        case .acp(let summary): "acp:\(summary.id)"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .session(let summary): summary.title
+        case .hermes(let chat): chat.title
+        case .acp(let summary): summary.title
+        }
+    }
+
+    var date: Date? {
+        switch self {
+        case .session(let summary): summary.timestamp
+        case .hermes(let chat): chat.lastActivity
+        case .acp(let summary): summary.updatedAt
+        }
+    }
+}
+
+private struct ContinueRecentRow: View {
+    @Environment(\.appTheme) private var appTheme
+    let title: String
+    let timestamp: String?
+    let moreCount: Int
+    @Binding var showsMore: Bool
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: open) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(AppFonts.ui(10.5, weight: .semibold))
+                        .foregroundStyle(appTheme.muted)
+                    (Text("Continue ").foregroundStyle(appTheme.muted)
+                        + Text(title).foregroundStyle(hovering ? appTheme.text : appTheme.secondaryText).fontWeight(.medium))
+                        .font(AppFonts.ui(12.5))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 8)
+                    if let timestamp {
+                        Text(timestamp)
+                            .font(AppFonts.ui(11.5))
+                            .foregroundStyle(appTheme.muted)
+                    }
+                }
+                .padding(.leading, 10)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+            if moreCount > 0 {
+                Button {
+                    withAnimation(.smooth(duration: 0.18)) { showsMore.toggle() }
+                } label: {
+                    Text(showsMore ? "Less" : "+\(moreCount)")
+                        .font(AppFonts.ui(11.5, weight: .semibold))
+                        .foregroundStyle(appTheme.secondaryText)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(appTheme.text.opacity(0.06)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(showsMore ? "Hide recent chats" : "Show recent chats")
+            }
+        }
+        .padding(.trailing, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(appTheme.text.opacity(hovering ? 0.06 : 0.03))
+        )
+    }
+}
+
+// MARK: - Destination picker
+
+/// Composer-toolbar chip for the new chat's destination: Quick Chat, an agent, or a project.
+private struct NewChatDestinationPicker: View {
+    @Environment(\.appTheme) private var appTheme
+    @EnvironmentObject private var model: AppModel
+    let isQuickChatSelected: Bool
+    let activeProjectPath: String?
+
+    @State private var isOpen = false
+    @State private var hovering = false
+    @State private var searchText = ""
+    @State private var hoveredHeader: String?
+    @FocusState private var searchFocused: Bool
+
+    private var normalizedSearch: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     private var menuAgents: [Agent] {
@@ -140,59 +401,73 @@ private struct NewChatHomeView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 16)
-            launcherPanel
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
-                .frame(maxWidth: 760)
-            composerSection
-                .layoutPriority(1)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .onAppear {
-            if model.selectedAgent == nil && model.selectedProjectPath == nil {
-                model.showNewChatHome(quickChat: true)
-            } else if model.selectedAgent == nil {
-                model.prepareLandingDraft()
-                if let path = activeProjectPath {
-                    model.refreshACPSessions(forProjectPath: path)
-                }
+        Button {
+            if !isOpen { searchText = "" }
+            isOpen.toggle()
+            if isOpen {
+                DispatchQueue.main.async { searchFocused = true }
             }
+        } label: {
+            label
         }
-        .onChange(of: activeProjectPath) { _, path in
-            if let path {
-                model.refreshACPSessions(forProjectPath: path)
-            }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("New chat destination")
+        .popover(isPresented: $isOpen, arrowEdge: .top) {
+            menuContent
+                .glowPresentationBackground()
         }
     }
 
-    // MARK: - Two-column launcher
-
-    private var launcherPanel: some View {
-        HStack(spacing: 0) {
-            destinationsColumn
-                .frame(width: 245)
-                .overlay(alignment: .trailing) {
-                    Rectangle()
-                        .fill(appTheme.text.opacity(0.05))
-                        .frame(width: 1)
-                }
-            recentColumn
-                .frame(maxWidth: .infinity)
+    private var label: some View {
+        HStack(spacing: 6) {
+            if let agent = model.selectedAgent {
+                AgentAvatar(look: agent.look, size: 14)
+                    .fixedSize()
+                labelText(agent.name)
+            } else if isQuickChatSelected {
+                labelIcon("bolt.fill", color: appTheme.warning)
+                labelText("Quick Chat")
+            } else if let path = activeProjectPath {
+                labelIcon("folder.fill", color: appTheme.brass)
+                labelText(model.projectDisplayName(for: path))
+            } else {
+                labelText("Choose destination")
+            }
+            Image(systemName: "chevron.down")
+                .font(AppFonts.ui(8.5, weight: .bold))
+                .foregroundStyle(appTheme.muted)
         }
-        .frame(minHeight: 310, maxHeight: 540)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(appTheme.text.opacity(0.025)))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(appTheme.text.opacity(0.06), lineWidth: 1)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(appTheme.brass.opacity(hovering || isOpen ? 0.2 : 0.12))
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(appTheme.brass.opacity(0.35), lineWidth: 1)
+        )
+        .contentShape(Rectangle())
     }
 
-    // MARK: - Left column: Quick Chat, Agents, Projects
+    private func labelIcon(_ symbol: String, color: Color) -> some View {
+        Image(systemName: symbol)
+            .font(AppFonts.ui(10.5, weight: .semibold))
+            .foregroundStyle(color)
+    }
 
-    private var destinationsColumn: some View {
+    private func labelText(_ text: String) -> some View {
+        Text(text)
+            .font(AppFonts.ui(11.5, weight: .medium))
+            .foregroundStyle(hovering || isOpen ? appTheme.text : appTheme.secondaryText)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: 180, alignment: .leading)
+            .fixedSize()
+    }
+
+    private var menuContent: some View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
@@ -201,6 +476,7 @@ private struct NewChatHomeView: View {
                 TextField("Filter projects & agents", text: $searchText)
                     .textFieldStyle(.plain)
                     .font(AppFonts.ui(12.5))
+                    .focused($searchFocused)
                     .foregroundStyle(appTheme.text)
                 if !searchText.isEmpty {
                     Button { searchText = "" } label: {
@@ -211,86 +487,93 @@ private struct NewChatHomeView: View {
                     .accessibilityLabel("Clear search")
                 }
             }
-            .padding(.horizontal, 11)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
+            .background(appTheme.panel2.opacity(0.65))
 
-            Rectangle()
-                .fill(appTheme.text.opacity(0.05))
-                .frame(height: 1)
+            PopoverMenuDivider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    if showQuickChatRow {
-                        DestinationRow(
-                            title: "Quick Chat",
-                            icon: "bolt.fill",
-                            iconColor: appTheme.warning,
-                            isSelected: isQuickChatSelected
-                        ) {
-                            model.showNewChatHome(quickChat: true)
-                            focusComposer()
-                        }
-                    }
-
-                    if !menuAgents.isEmpty || normalizedSearch.isEmpty {
-                        sectionHeader("Agents") {
-                            headerButton("gearshape", help: "Agent settings") {
-                                SettingsTab.open(.agents)
-                            }
-                        }
-                        if menuAgents.isEmpty {
-                            Text("No agents yet")
-                                .font(AppFonts.ui(12))
-                                .foregroundStyle(appTheme.muted)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                        } else {
-                            ForEach(menuAgents) { agent in
-                                agentRow(agent)
-                            }
-                        }
-                    }
-
-                    if !normalizedSearch.isEmpty && searchedProjects.isEmpty && menuAgents.isEmpty && !showQuickChatRow {
-                        Text("No matches")
-                            .font(AppFonts.ui(12.5))
-                            .foregroundStyle(appTheme.muted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 24)
-                    } else if normalizedSearch.isEmpty || !searchedProjects.isEmpty {
-                        sectionHeader("Projects") {
-                            headerButton("folder.badge.plus", help: "Add existing project…") {
-                                model.addExistingProject()
-                            }
-                            headerButton("plus.square", help: "Create project directory…") {
-                                model.createProject()
-                            }
-                        }
-                        if normalizedSearch.isEmpty {
-                            ForEach(pinnedProjects) { project in projectRow(project) }
-                            if !pinnedProjects.isEmpty && !recentProjects.isEmpty {
-                                Rectangle()
-                                    .fill(appTheme.line.opacity(0.55))
-                                    .frame(height: 1)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                            }
-                            ForEach(recentProjects) { project in projectRow(project) }
-                            if menuProjects.isEmpty {
-                                Text("No projects yet")
-                                    .font(AppFonts.ui(12))
-                                    .foregroundStyle(appTheme.muted)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                            }
-                        } else {
-                            ForEach(searchedProjects) { project in projectRow(project) }
-                        }
-                    }
-                }
-                .padding(6)
+                destinationList
+                    .padding(6)
             }
         }
+        .frame(width: 270)
+        .frame(maxHeight: 440)
+    }
+
+    private var destinationList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if showQuickChatRow {
+                DestinationRow(
+                    title: "Quick Chat",
+                    icon: "bolt.fill",
+                    iconColor: appTheme.warning,
+                    isSelected: isQuickChatSelected
+                ) {
+                    choose { model.showNewChatHome(quickChat: true) }
+                }
+            }
+
+            if !menuAgents.isEmpty || normalizedSearch.isEmpty {
+                sectionHeader("Agents") {
+                    headerButton("gearshape", help: "Agent settings") {
+                        isOpen = false
+                        SettingsTab.open(.agents)
+                    }
+                }
+                if menuAgents.isEmpty {
+                    emptyText("No agents yet")
+                } else {
+                    ForEach(menuAgents) { agent in
+                        agentRow(agent)
+                    }
+                }
+            }
+
+            if !normalizedSearch.isEmpty && searchedProjects.isEmpty && menuAgents.isEmpty && !showQuickChatRow {
+                Text("No matches")
+                    .font(AppFonts.ui(12.5))
+                    .foregroundStyle(appTheme.muted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            } else if normalizedSearch.isEmpty || !searchedProjects.isEmpty {
+                sectionHeader("Projects") {
+                    headerButton("folder.badge.plus", help: "Add existing project…") {
+                        isOpen = false
+                        model.addExistingProject()
+                    }
+                    headerButton("plus.square", help: "Create project directory…") {
+                        isOpen = false
+                        model.createProject()
+                    }
+                }
+                if normalizedSearch.isEmpty {
+                    ForEach(pinnedProjects) { project in projectRow(project) }
+                    if !pinnedProjects.isEmpty && !recentProjects.isEmpty {
+                        Rectangle()
+                            .fill(appTheme.line.opacity(0.55))
+                            .frame(height: 1)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                    }
+                    ForEach(recentProjects) { project in projectRow(project) }
+                    if menuProjects.isEmpty {
+                        emptyText("No projects yet")
+                    }
+                } else {
+                    ForEach(searchedProjects) { project in projectRow(project) }
+                }
+            }
+        }
+    }
+
+    private func emptyText(_ text: String) -> some View {
+        Text(text)
+            .font(AppFonts.ui(12))
+            .foregroundStyle(appTheme.muted)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
     }
 
     private func sectionHeader<Actions: View>(_ title: String, @ViewBuilder actions: () -> Actions) -> some View {
@@ -324,27 +607,29 @@ private struct NewChatHomeView: View {
     }
 
     private func agentRow(_ agent: Agent) -> some View {
-        let selected = model.selectedAgent?.id == agent.id
-        return DestinationAgentRow(agent: agent, isSelected: selected) {
-            model.selectAgent(agent.id)
-            focusComposer()
+        DestinationAgentRow(agent: agent, isSelected: model.selectedAgent?.id == agent.id) {
+            choose { model.selectAgent(agent.id) }
         }
         .contextMenu {
-            Button("Edit…") { model.requestEditAgent(agent.id) }
-            Button("Remove…", role: .destructive) { requestRemoval(agent) }
+            Button("Edit…") {
+                isOpen = false
+                model.requestEditAgent(agent.id)
+            }
+            Button("Remove…", role: .destructive) {
+                isOpen = false
+                requestRemoval(agent)
+            }
         }
     }
 
     private func projectRow(_ project: ProjectInfo) -> some View {
-        let selected = activeProjectPath == project.path
-        return DestinationRow(
+        DestinationRow(
             title: project.displayName,
             icon: project.isPinned ? "pin.fill" : "folder",
             iconColor: project.isPinned ? appTheme.brass : appTheme.muted,
-            isSelected: selected,
+            isSelected: activeProjectPath == project.path,
             action: {
-                model.showNewChatHome(projectPath: project.path)
-                focusComposer()
+                choose { model.showNewChatHome(projectPath: project.path) }
             },
             trailing: { hovering in
                 Button {
@@ -365,6 +650,14 @@ private struct NewChatHomeView: View {
         )
     }
 
+    private func choose(_ action: () -> Void) {
+        isOpen = false
+        action()
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .pigFocusComposer, object: nil)
+        }
+    }
+
     private func requestRemoval(_ agent: Agent) {
         let model = model
         model.dialog = GlowDialogRequest(
@@ -374,207 +667,6 @@ private struct NewChatHomeView: View {
             role: .destructive,
             onConfirm: { _ in model.removeAgent(agent.id) }
         )
-    }
-
-    // MARK: - Right column: Selected destination + recent history
-
-    private var recentColumn: some View {
-        VStack(spacing: 0) {
-            destinationHeader
-            Rectangle()
-                .fill(appTheme.text.opacity(0.05))
-                .frame(height: 1)
-            recentHistoryContent
-        }
-    }
-
-    private var destinationHeader: some View {
-        HStack(spacing: 10) {
-            if let agent = model.selectedAgent {
-                AgentAvatar(look: agent.look, size: 28)
-                    .fixedSize()
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(agent.name)
-                        .font(AppFonts.heading(15, weight: .semibold))
-                        .foregroundStyle(appTheme.text)
-                        .lineLimit(1)
-                    if !agent.role.isEmpty {
-                        Text(agent.role)
-                            .font(AppFonts.ui(11.5))
-                            .foregroundStyle(appTheme.muted)
-                            .lineLimit(1)
-                    }
-                }
-            } else if isQuickChatSelected {
-                Image(systemName: "bolt.fill")
-                    .font(AppFonts.ui(17, weight: .semibold))
-                    .foregroundStyle(appTheme.warning)
-                    .frame(width: 24)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Quick Chat")
-                        .font(AppFonts.heading(15, weight: .semibold))
-                        .foregroundStyle(appTheme.text)
-                        .lineLimit(1)
-                    Text("Temporary chat")
-                        .font(AppFonts.ui(11.5))
-                        .foregroundStyle(appTheme.muted)
-                        .lineLimit(1)
-                }
-            } else if let path = activeProjectPath {
-                Image(systemName: "folder.fill")
-                    .font(AppFonts.ui(17, weight: .semibold))
-                    .foregroundStyle(appTheme.brass)
-                    .frame(width: 24)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.projectDisplayName(for: path))
-                        .font(AppFonts.heading(15, weight: .semibold))
-                        .foregroundStyle(appTheme.text)
-                        .lineLimit(1)
-                    Text(path.abbreviatingHomeDirectory())
-                        .font(AppFonts.ui(11.5))
-                        .foregroundStyle(appTheme.muted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            Spacer(minLength: 8)
-            if !isQuickChatSelected {
-                Button {
-                    NotificationCenter.default.post(name: .pigOpenPalette, object: PaletteScope.sessions.rawValue)
-                } label: {
-                    Text("All chats ⇧⌘F")
-                        .font(AppFonts.ui(11.5))
-                        .foregroundStyle(appTheme.brass)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-
-    @ViewBuilder private var recentHistoryContent: some View {
-        if let agent = model.selectedAgent {
-            if agent.backend == .pi {
-                let sessions = model.recentSessions(forAgentID: agent.id, limit: 10)
-                if sessions.isEmpty {
-                    recentEmptyState(icon: "clock", title: "No recent chats", subtitle: "Start typing below to message \(agent.name).")
-                } else {
-                    ScrollView {
-                        VStack(spacing: 1) {
-                            ForEach(sessions) { session in
-                                CompactSessionRow(summary: session)
-                            }
-                        }
-                        .padding(6)
-                    }
-                }
-            } else {
-                let chats = model.recentHermesChats(forAgentID: agent.id, limit: 10)
-                if chats.isEmpty {
-                    recentEmptyState(icon: "clock", title: "No recent chats", subtitle: "Start typing below to message \(agent.name).")
-                } else {
-                    ScrollView {
-                        VStack(spacing: 1) {
-                            ForEach(chats) { chat in
-                                CompactRecentRow(title: chat.title, timestamp: chat.lastActivity.sidebarLabel) {
-                                    model.selectHermesChat(agentID: agent.id, chatID: chat.id)
-                                }
-                            }
-                        }
-                        .padding(6)
-                    }
-                }
-            }
-        } else if isQuickChatSelected {
-            recentEmptyState(
-                icon: "bolt",
-                title: "Temporary chat",
-                subtitle: "Not tied to a project directory. Start typing below."
-            )
-        } else if let path = activeProjectPath {
-            let sessions = model.recentSessions(forProjectPath: path, limit: 10)
-            let acpSessions = model.recentACPSessions(forProjectPath: path, limit: 5)
-            if sessions.isEmpty && acpSessions.isEmpty {
-                recentEmptyState(
-                    icon: "clock",
-                    title: "No recent chats",
-                    subtitle: "Start typing below to begin in \(model.projectDisplayName(for: path))."
-                )
-            } else {
-                ScrollView {
-                    VStack(spacing: 1) {
-                        ForEach(sessions) { session in
-                            CompactSessionRow(summary: session)
-                        }
-                        ForEach(acpSessions) { session in
-                            ACPRecentSessionRow(summary: session) {
-                                model.openACPSession(session)
-                            }
-                        }
-                    }
-                    .padding(6)
-                }
-            }
-        } else {
-            recentEmptyState(icon: "clock", title: "Choose a destination", subtitle: "Select a project, agent, or Quick Chat on the left.")
-        }
-    }
-
-    private func recentEmptyState(icon: String, title: String, subtitle: String) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(AppFonts.ui(20, weight: .light))
-                .foregroundStyle(appTheme.muted.opacity(0.75))
-            Text(title)
-                .font(AppFonts.ui(13, weight: .medium))
-                .foregroundStyle(appTheme.secondaryText)
-            Text(subtitle)
-                .font(AppFonts.ui(11.5))
-                .foregroundStyle(appTheme.muted)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 260)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(16)
-    }
-
-    // MARK: - Composer
-
-    @ViewBuilder private var composerSection: some View {
-        if let agent = model.selectedAgent, agent.backend == .hermes {
-            if let controller = model.hermesLandingDraftController {
-                HermesComposerView(
-                    controller: controller,
-                    draft: $landingDraft.text,
-                    beforeSubmit: { model.activateHermesLandingDraft(controller) }
-                )
-                .frame(maxWidth: 760)
-            } else {
-                SignalMarchLoadingLabel(text: "Loading composer…")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
-            }
-        } else if let controller = model.landingDraftController {
-            ComposerView(
-                controller: controller,
-                draft: $landingDraft.text,
-                imageAttachments: $landingDraft.images,
-                beforeSubmit: { model.activateLandingDraft(controller) },
-                focusOnAppear: true,
-                showsLandingResources: isQuickChatSelected || activeProjectPath != nil
-            )
-        } else {
-            SignalMarchLoadingLabel(text: "Loading composer…")
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 28)
-        }
-    }
-
-    private func focusComposer() {
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: .pigFocusComposer, object: nil)
-        }
     }
 }
 

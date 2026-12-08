@@ -9,6 +9,7 @@ struct HermesComposerView: View {
     @ObservedObject var controller: HermesChatController
     @Binding var draft: String
     var beforeSubmit: (() -> Void)? = nil
+    var toolbarLeading: AnyView? = nil
     @State private var entryHeight: CGFloat = 36
     @State private var isFocused = false
     @State private var isSending = false
@@ -79,6 +80,7 @@ struct HermesComposerView: View {
 
     private var toolbar: some View {
         HStack(alignment: .center, spacing: 8) {
+            if let toolbarLeading { toolbarLeading }
             HermesModelPicker(controller: controller)
             Spacer(minLength: 8)
         }

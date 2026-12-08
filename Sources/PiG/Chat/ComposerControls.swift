@@ -6,10 +6,12 @@ import ImageIO
 struct ComposerToolbar: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var controller: SessionController
+    var leading: AnyView? = nil
     @State private var usageProvider: UsageLimitProvider?
 
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
+            if let leading { leading }
             ModelPickerMenu(controller: controller, value: selectedModelName, provider: selectedModelProviderLabel)
                 .help(selectedModelProviderLabel.map { "\($0) · Model (⌘1–⌘5)" } ?? "Model (⌘1–⌘5)")
             ThinkingDial(controller: controller)

@@ -11,6 +11,7 @@ struct ComposerView: View {
     var beforeSubmit: (() -> Void)? = nil
     var focusOnAppear = false
     var showsLandingResources = false
+    var toolbarLeading: AnyView? = nil
     @State private var entryHeight: CGFloat = 36
     @State private var fileSuggestions: [ComposerFileSuggestion] = []
     @State private var suggestionIndex = 0
@@ -118,7 +119,7 @@ struct ComposerView: View {
             )
             .shadow(color: accentFocus ? appTheme.brass.opacity(0.12) : .clear, radius: accentFocus ? 8 : 0, y: 0)
             .shadow(color: .black.opacity(appTheme.choice.isLight ? 0.08 : 0.3), radius: 18, y: 10)
-            ComposerToolbar(controller: controller)
+            ComposerToolbar(controller: controller, leading: toolbarLeading)
                 .padding(.top, -2)
         }
         .frame(maxWidth: 760)
