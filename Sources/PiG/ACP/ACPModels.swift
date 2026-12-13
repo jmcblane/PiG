@@ -231,7 +231,13 @@ struct ACPSelections: Codable, Equatable, Hashable {
 struct ACPChatRecord: Codable, Identifiable, Equatable, Hashable {
     let id: String
     var sessionID: String?
-    var projectPath: String
+    var projectPath: String {
+        didSet {
+            if projectPath != oldValue {
+                standardizedProjectPath = URL(fileURLWithPath: projectPath).standardizedFileURL.path
+            }
+        }
+    }
     var title: String
     var modelID: String
     var thinkingLevel: String
@@ -240,9 +246,53 @@ struct ACPChatRecord: Codable, Identifiable, Equatable, Hashable {
     let created: Date
     var lastActivity: Date
     var pendingSelections: ACPSelections?
+    private(set) var standardizedProjectPath: String
 
-    var standardizedProjectPath: String {
-        URL(fileURLWithPath: projectPath).standardizedFileURL.path
+    private enum CodingKeys: String, CodingKey {
+        case id, sessionID, projectPath, title, modelID, thinkingLevel, modeID, isQuickChat, created, lastActivity, pendingSelections
+    }
+
+    init(
+        id: String,
+        sessionID: String? = nil,
+        projectPath: String,
+        title: String,
+        modelID: String,
+        thinkingLevel: String,
+        modeID: String,
+        isQuickChat: Bool,
+        created: Date,
+        lastActivity: Date,
+        pendingSelections: ACPSelections? = nil
+    ) {
+        self.id = id
+        self.sessionID = sessionID
+        self.projectPath = projectPath
+        self.title = title
+        self.modelID = modelID
+        self.thinkingLevel = thinkingLevel
+        self.modeID = modeID
+        self.isQuickChat = isQuickChat
+        self.created = created
+        self.lastActivity = lastActivity
+        self.pendingSelections = pendingSelections
+        self.standardizedProjectPath = URL(fileURLWithPath: projectPath).standardizedFileURL.path
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        sessionID = try container.decodeIfPresent(String.self, forKey: .sessionID)
+        projectPath = try container.decode(String.self, forKey: .projectPath)
+        title = try container.decode(String.self, forKey: .title)
+        modelID = try container.decode(String.self, forKey: .modelID)
+        thinkingLevel = try container.decode(String.self, forKey: .thinkingLevel)
+        modeID = try container.decode(String.self, forKey: .modeID)
+        isQuickChat = try container.decode(Bool.self, forKey: .isQuickChat)
+        created = try container.decode(Date.self, forKey: .created)
+        lastActivity = try container.decode(Date.self, forKey: .lastActivity)
+        pendingSelections = try container.decodeIfPresent(ACPSelections.self, forKey: .pendingSelections)
+        standardizedProjectPath = URL(fileURLWithPath: projectPath).standardizedFileURL.path
     }
 }
 

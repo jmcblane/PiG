@@ -19,8 +19,15 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
     @Published private(set) var sessionID: String?
     @Published var title: String
     @Published var messages: [ChatMessage] = []
-    @Published var draft = ""
-    @Published var draftImages: [ImageAttachment] = []
+    let draftState = LandingDraft()
+    var draft: String {
+        get { draftState.text }
+        set { draftState.text = newValue }
+    }
+    var draftImages: [ImageAttachment] {
+        get { draftState.images }
+        set { draftState.images = newValue }
+    }
     @Published private(set) var isWorking = false
     @Published private(set) var isThinking = false
     @Published private(set) var isCompacting = false
@@ -67,7 +74,8 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
     private var replayUpdates: [[String: Any]]?
     private var rawInputByToolID: [String: [String: Any]] = [:]
     private var toolMetaByID: [String: (name: String, title: String?, kind: String?)] = [:]
-    private var streamingBumpScheduled = false
+    private var pendingLiveUpdates: [[String: Any]] = []
+    private var pendingUpdateFlushTask: Task<Void, Never>?
 
     var permissionPrompt: ACPPermissionPrompt? { permissionPrompts.first }
     var hasLiveWork: Bool { isWorking || permissionPrompt != nil }
@@ -129,6 +137,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
         activePromptTask?.cancel()
         settingsTask?.cancel()
         promptCancelTask?.cancel()
+        pendingUpdateFlushTask?.cancel()
         let owned = client
         Task { @MainActor in owned?.stop() }
     }
@@ -256,12 +265,24 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             }
             replayUpdates = nil
             if hasReplayMessages {
-                messages = []
                 rawInputByToolID.removeAll()
                 toolMetaByID.removeAll()
+                var replayed: [ChatMessage] = []
+                for update in updates {
+                    _ = applySessionUpdate(update, into: &replayed, isReplaying: true)
+                }
+                for index in replayed.indices where replayed[index].role == .assistant {
+                    replayed[index].isStreaming = false
+                    if replayed[index].stopReason == nil {
+                        let hasFollowingAssistantBeforeUser = (index + 1 < replayed.count) && replayed[index + 1].role == .assistant
+                        replayed[index].stopReason = hasFollowingAssistantBeforeUser ? "toolUse" : "stop"
+                    }
+                }
+                messages = replayed
+                streamingFrameToken &+= 1
+            } else {
+                for update in updates { handleSessionUpdate(update, isReplaying: true) }
             }
-            for update in updates { handleSessionUpdate(update, isReplaying: true) }
-            if hasReplayMessages { finalizeReplayedMessages() }
             applySessionMetadata(from: result)
             isLoadingHistory = false
             bottomScrollRequest &+= 1
@@ -288,6 +309,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
     private typealias LiveSession = (client: ACPClient, id: String)
 
     private func disconnectClient() {
+        flushPendingLiveUpdates()
         settingsTask?.cancel()
         settingsTask = nil
         rejectedModeError = nil
@@ -373,6 +395,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
                 let result = try await client.prompt(sessionID: sid, blocks: blocks, beforeQueue: {
                     if !steering { try self.checkRequestedMode() }
                 }, onQueued: {
+                    self.flushPendingLiveUpdates()
                     queued = true
                     self.promptQueued = true
                     if self.messages.contains(where: \.isStreaming) {
@@ -613,52 +636,89 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
         if replayUpdates != nil {
             replayUpdates?.append(update)
         } else {
-            handleSessionUpdate(update)
+            pendingLiveUpdates.append(update)
+            schedulePendingUpdateFlush()
         }
     }
 
-    /// Internal so unit tests can drive ACP `session/update` notifications directly.
+    private func schedulePendingUpdateFlush() {
+        guard pendingUpdateFlushTask == nil else { return }
+        pendingUpdateFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            self?.flushPendingLiveUpdates()
+        }
+    }
+
+    private func flushPendingLiveUpdates() {
+        pendingUpdateFlushTask?.cancel()
+        pendingUpdateFlushTask = nil
+        guard !pendingLiveUpdates.isEmpty else { return }
+        let batch = pendingLiveUpdates
+        pendingLiveUpdates.removeAll(keepingCapacity: true)
+        var working = messages
+        var streamed = false
+        for update in batch {
+            if applySessionUpdate(update, into: &working, isReplaying: false) {
+                streamed = true
+            }
+        }
+        if working != messages {
+            messages = working
+            if streamed { streamingFrameToken &+= 1 }
+        }
+    }
+
     func handleSessionUpdate(_ update: [String: Any], isReplaying: Bool = false) {
-        guard let kind = update["sessionUpdate"] as? String else { return }
+        let streamed = applySessionUpdate(update, into: &messages, isReplaying: isReplaying)
+        if streamed && !isReplaying {
+            streamingFrameToken &+= 1
+        }
+    }
+
+    private func applySessionUpdate(_ update: [String: Any], into target: inout [ChatMessage], isReplaying: Bool) -> Bool {
+        guard let kind = update["sessionUpdate"] as? String else { return false }
 
         switch kind {
         case "user_message_chunk":
-            appendUserChunk(content: update["content"] as? [String: Any])
+            appendUserChunk(content: update["content"] as? [String: Any], into: &target)
+            return false
 
         case "agent_thought_chunk":
             if let text = extractText(from: update["content"]) {
-                let idx = ensureAssistantMessage(forTool: false, isReplaying: isReplaying)
-                messages[idx].thinking += text
+                let idx = ensureAssistantMessage(forTool: false, isReplaying: isReplaying, in: &target)
+                target[idx].thinking += text
                 if !isReplaying {
-                    if promptID != nil { isThinking = true }
-                    scheduleStreamingBump()
+                    if promptID != nil, !isThinking { isThinking = true }
+                    return true
                 }
             }
+            return false
 
         case "agent_message_chunk":
-            let idx = ensureAssistantMessage(forTool: false, isReplaying: isReplaying)
+            let idx = ensureAssistantMessage(forTool: false, isReplaying: isReplaying, in: &target)
             if let content = update["content"] as? [String: Any] {
                 let type = content["type"] as? String
                 if type == "text", let text = content["text"] as? String {
-                    messages[idx].text += text
+                    target[idx].text += text
                 } else if type == "image", let data = content["data"] as? String {
                     let mime = content["mimeType"] as? String ?? "image/png"
-                    messages[idx].images.append(ImageAttachment(name: "Image", mimeType: mime, data: data))
+                    target[idx].images.append(ImageAttachment(name: "Image", mimeType: mime, data: data))
                 }
             }
             if !isReplaying {
                 if promptID == nil {
-                    messages[idx].completedAt = Date()
-                    if messages[idx].stopReason == nil || messages[idx].stopReason == "toolUse" {
-                        messages[idx].stopReason = "stop"
+                    target[idx].completedAt = Date()
+                    if target[idx].stopReason == nil || target[idx].stopReason == "toolUse" {
+                        target[idx].stopReason = "stop"
                     }
                 }
-                isThinking = false
-                scheduleStreamingBump()
+                if isThinking { isThinking = false }
+                return true
             }
+            return false
 
         case "tool_call", "tool_call_update":
-            handleToolCallUpdate(update, isReplaying: isReplaying)
+            return handleToolCallUpdate(update, isReplaying: isReplaying, in: &target)
 
         case "plan":
             let entries = (update["entries"] as? [[String: Any]] ?? []).enumerated().compactMap { index, item -> ACPPlanEntry? in
@@ -670,11 +730,12 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
                     priority: item["priority"] as? String
                 )
             }
-            planEntries = entries
+            if planEntries != entries { planEntries = entries }
+            return false
 
         case "available_commands_update":
             let rawCommands = update["availableCommands"] as? [[String: Any]] ?? []
-            slashCommands = rawCommands.compactMap { item -> SlashCommandInfo? in
+            let nextCommands = rawCommands.compactMap { item -> SlashCommandInfo? in
                 guard let name = item["name"] as? String, !name.isEmpty else { return nil }
                 let inputDict = item["input"] as? [String: Any]
                 return SlashCommandInfo(
@@ -686,32 +747,39 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
                     argumentHint: inputDict?["hint"] as? String
                 )
             }
+            if slashCommands != nextCommands { slashCommands = nextCommands }
+            return false
 
         case "current_mode_update":
-            if let modeID = update["currentModeId"] as? String, !modeID.isEmpty {
+            if let modeID = update["currentModeId"] as? String, !modeID.isEmpty, currentModeID != modeID {
                 currentModeID = modeID
                 eventHandler(.metadataChanged)
             }
+            return false
 
         case "config_option_update":
             applyConfigOptions(from: update["configOptions"])
+            return false
 
         case "usage_update":
-            if let used = update["used"] as? Int { contextUsed = used }
-            if let size = update["size"] as? Int { contextWindow = size }
+            if let used = update["used"] as? Int, contextUsed != used { contextUsed = used }
+            if let size = update["size"] as? Int, contextWindow != size { contextWindow = size }
+            return false
 
         case "session_info_update":
-            if let newTitle = (update["title"] as? String)?.nonEmptyTrimmed {
+            if let newTitle = (update["title"] as? String)?.nonEmptyTrimmed, title != newTitle {
                 title = newTitle
                 eventHandler(.metadataChanged)
             }
+            return false
 
         default:
-            break
+            return false
         }
     }
 
     func handleServerRequest(id: ACPJSONID, method: String, params: [String: Any]) {
+        flushPendingLiveUpdates()
         guard method == "session/request_permission" else {
             try? client?.respondError(id: id, code: -32601, message: "Unsupported client method: \(method)")
             return
@@ -764,60 +832,58 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
 
     // MARK: - Message & tool assembly helpers
 
-    private func appendUserChunk(content: [String: Any]?) {
+    private func appendUserChunk(content: [String: Any]?, into target: inout [ChatMessage]) {
         guard let content else { return }
         let type = content["type"] as? String
-        let shouldStartNew = messages.last?.role != .user
+        let shouldStartNew = target.last?.role != .user
 
         if shouldStartNew {
-            messages.append(ChatMessage(
-                id: "acp-replay-user-\(messages.count)-\(UUID().uuidString.prefix(8))",
+            target.append(ChatMessage(
+                id: "acp-replay-user-\(target.count)-\(UUID().uuidString.prefix(8))",
                 role: .user,
                 text: "",
                 timestamp: Date(),
                 isStreaming: false
             ))
         }
-        let idx = messages.count - 1
+        let idx = target.count - 1
         if type == "text", let text = content["text"] as? String {
-            messages[idx].text += text
-            if let parsed = PromptEnvelope.parse(messages[idx].text) {
-                messages[idx].text = parsed.text
-                messages[idx].canonicalText = parsed.canonicalText
-                messages[idx].references = parsed.references
+            target[idx].text += text
+            if let parsed = PromptEnvelope.parse(target[idx].text) {
+                target[idx].text = parsed.text
+                target[idx].canonicalText = parsed.canonicalText
+                target[idx].references = parsed.references
             }
         } else if type == "image", let data = content["data"] as? String {
             let mime = content["mimeType"] as? String ?? "image/png"
-            messages[idx].images.append(ImageAttachment(name: "Image", mimeType: mime, data: data))
+            target[idx].images.append(ImageAttachment(name: "Image", mimeType: mime, data: data))
         }
     }
 
-    private func ensureAssistantMessage(forTool: Bool, isReplaying: Bool) -> Int {
-        if let lastIndex = messages.indices.last, messages[lastIndex].role == .assistant {
-            if !forTool && !messages[lastIndex].tools.isEmpty {
-                // Start a fresh assistant message after tool calls so intermediate narration +
-                // tools fold cleanly into ToolActivityView while the final reply sits below.
-                messages[lastIndex].isStreaming = false
-                if messages[lastIndex].stopReason == nil {
-                    messages[lastIndex].stopReason = "toolUse"
+    private func ensureAssistantMessage(forTool: Bool, isReplaying: Bool, in target: inout [ChatMessage]) -> Int {
+        if let lastIndex = target.indices.last, target[lastIndex].role == .assistant {
+            if !forTool && !target[lastIndex].tools.isEmpty {
+                target[lastIndex].isStreaming = false
+                if target[lastIndex].stopReason == nil {
+                    target[lastIndex].stopReason = "toolUse"
                 }
             } else {
                 return lastIndex
             }
         }
         let message = ChatMessage(
-            id: "acp-assistant-\(messages.count)-\(UUID().uuidString.prefix(8))",
+            id: "acp-assistant-\(target.count)-\(UUID().uuidString.prefix(8))",
             role: .assistant,
             text: "",
             timestamp: Date(),
             isStreaming: !isReplaying && promptID != nil
         )
-        messages.append(message)
-        return messages.count - 1
+        target.append(message)
+        return target.count - 1
     }
 
-    private func handleToolCallUpdate(_ update: [String: Any], isReplaying: Bool) {
-        guard let toolCallID = update["toolCallId"] as? String, !toolCallID.isEmpty else { return }
+    private func handleToolCallUpdate(_ update: [String: Any], isReplaying: Bool, in target: inout [ChatMessage]) -> Bool {
+        guard let toolCallID = update["toolCallId"] as? String, !toolCallID.isEmpty else { return false }
 
         if let rawInput = update["rawInput"] as? [String: Any], !rawInput.isEmpty {
             rawInputByToolID[toolCallID] = rawInput
@@ -856,9 +922,8 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             )
         }
 
-        // Look up existing tool in any assistant message of the current turn.
-        if let location = findToolLocation(toolCallID: toolCallID) {
-            var existing = messages[location.messageIndex].tools[location.toolIndex]
+        if let location = findToolLocation(toolCallID: toolCallID, in: target) {
+            var existing = target[location.messageIndex].tools[location.toolIndex]
             existing.name = normalizedName
             if !argumentsText.isEmpty { existing.arguments = argumentsText }
             if !resultText.isEmpty { existing.result = resultText }
@@ -868,9 +933,9 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             existing.isError = existing.isError || isError
             if let resolvedTitle { existing.acpTitle = resolvedTitle }
             if let resolvedKind { existing.acpKind = resolvedKind }
-            messages[location.messageIndex].tools[location.toolIndex] = existing
+            target[location.messageIndex].tools[location.toolIndex] = existing
         } else {
-            let msgIndex = ensureAssistantMessage(forTool: true, isReplaying: isReplaying)
+            let msgIndex = ensureAssistantMessage(forTool: true, isReplaying: isReplaying, in: &target)
             let tool = ToolDisplay(
                 id: toolCallID,
                 name: normalizedName,
@@ -883,19 +948,20 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
                 acpTitle: isHTML ? nil : resolvedTitle,
                 acpKind: isHTML ? nil : resolvedKind
             )
-            messages[msgIndex].tools.append(tool)
+            target[msgIndex].tools.append(tool)
         }
 
         if !isReplaying {
-            isThinking = false
-            scheduleStreamingBump()
+            if isThinking { isThinking = false }
+            return true
         }
+        return false
     }
 
-    private func findToolLocation(toolCallID: String) -> (messageIndex: Int, toolIndex: Int)? {
-        for mIdx in messages.indices.reversed() {
-            if messages[mIdx].role == .user { break }
-            if let tIdx = messages[mIdx].tools.firstIndex(where: { $0.id == toolCallID }) {
+    private func findToolLocation(toolCallID: String, in target: [ChatMessage]) -> (messageIndex: Int, toolIndex: Int)? {
+        for mIdx in target.indices.reversed() {
+            if target[mIdx].role == .user { break }
+            if let tIdx = target[mIdx].tools.firstIndex(where: { $0.id == toolCallID }) {
                 return (mIdx, tIdx)
             }
         }
@@ -1011,34 +1077,28 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
     }
 
     private func finalizeStreamingMessages(stopReason: String) {
+        flushPendingLiveUpdates()
         let now = Date()
-        for index in messages.indices where messages[index].isStreaming {
-            messages[index].isStreaming = false
-            messages[index].completedAt = now
-            if messages[index].stopReason == nil {
-                messages[index].stopReason = stopReason
+        var working = messages
+        for index in working.indices where working[index].isStreaming {
+            working[index].isStreaming = false
+            working[index].completedAt = now
+            if working[index].stopReason == nil {
+                working[index].stopReason = stopReason
             }
         }
-        if let lastAssistant = messages.indices.last(where: { messages[$0].role == .assistant }),
-           messages.indices.last(where: { messages[$0].role == .user }).map({ $0 < lastAssistant }) ?? true {
-            messages[lastAssistant].isStreaming = false
-            if messages[lastAssistant].completedAt == nil {
-                messages[lastAssistant].completedAt = now
+        if let lastAssistant = working.indices.last(where: { working[$0].role == .assistant }),
+           working.indices.last(where: { working[$0].role == .user }).map({ $0 < lastAssistant }) ?? true {
+            working[lastAssistant].isStreaming = false
+            if working[lastAssistant].completedAt == nil {
+                working[lastAssistant].completedAt = now
             }
-            if messages[lastAssistant].stopReason == nil || messages[lastAssistant].stopReason == "toolUse" {
-                messages[lastAssistant].stopReason = stopReason
+            if working[lastAssistant].stopReason == nil || working[lastAssistant].stopReason == "toolUse" {
+                working[lastAssistant].stopReason = stopReason
             }
         }
-        streamingFrameToken &+= 1
-    }
-
-    private func finalizeReplayedMessages() {
-        for index in messages.indices where messages[index].role == .assistant {
-            messages[index].isStreaming = false
-            if messages[index].stopReason == nil {
-                let hasFollowingAssistantBeforeUser = (index + 1 < messages.count) && messages[index + 1].role == .assistant
-                messages[index].stopReason = hasFollowingAssistantBeforeUser ? "toolUse" : "stop"
-            }
+        if working != messages {
+            messages = working
         }
         streamingFrameToken &+= 1
     }
@@ -1096,6 +1156,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
     }
 
     private func handleTermination(status: Int32) {
+        flushPendingLiveUpdates()
         isSessionReady = false
         isProcessActive = false
         cancelPendingPermissions()
@@ -1118,17 +1179,6 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             return String(fullID[fullID.index(after: slash)...])
         }
         return fullID
-    }
-
-    private func scheduleStreamingBump() {
-        guard !streamingBumpScheduled else { return }
-        streamingBumpScheduled = true
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 33_000_000)
-            guard let self else { return }
-            self.streamingBumpScheduled = false
-            self.streamingFrameToken &+= 1
-        }
     }
 }
 

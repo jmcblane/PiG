@@ -113,22 +113,24 @@ extension AppModel {
         }
         usageLimitTask?.cancel()
         usageLimitTask = nil
-        guard NSApplication.shared.isActive else { return }
+        guard NSApplication.shared.isActive,
+              let initialProvider = selectedUsageLimitProvider,
+              initialProvider != .claudeBridge else { return }
         usageLimitTask = Task { [weak self] in
             _ = await PiEnvironment.mergedAsync()
             while !Task.isCancelled {
-                if let provider = self?.selectedUsageLimitProvider, provider != .claudeBridge {
-                    let elapsed = self?.usageLimitFetchDates[provider].map { Date().timeIntervalSince($0) } ?? 300
-                    if elapsed >= 300 {
-                        await self?.fetchUsageLimit(for: provider, force: false)
-                        guard !Task.isCancelled else { break }
-                    }
-                    let delay = elapsed >= 300 ? 300 : 300 - elapsed
-                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                } else {
-                    try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard let self,
+                      let provider = self.selectedUsageLimitProvider,
+                      provider != .claudeBridge else { break }
+                let elapsed = self.usageLimitFetchDates[provider].map { Date().timeIntervalSince($0) } ?? 300
+                if elapsed >= 300 {
+                    await self.fetchUsageLimit(for: provider, force: false)
+                    guard !Task.isCancelled else { break }
                 }
+                let delay = elapsed >= 300 ? 300 : max(1, 300 - elapsed)
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
+            self?.usageLimitTask = nil
         }
     }
 

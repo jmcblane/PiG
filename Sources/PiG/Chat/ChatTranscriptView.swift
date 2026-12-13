@@ -462,35 +462,83 @@ private enum TranscriptPresentationItem: Identifiable {
 /// Shows each `background` call as the job it started: live while it runs (state from
 /// `SessionController`), then finished, pointing at the message that delivered its result.
 private struct BackgroundJobRows {
+    private static let subagentJobIDOffset = 10_000
+
+    private struct AsyncSubagentChild {
+        let index: Int
+        let id: Int
+        let agent: String?
+        let backend: String?
+        let sessionPath: String?
+    }
+
+    private struct AsyncSubagentLaunch {
+        let details: [String: Any]
+        let children: [AsyncSubagentChild]
+        var matched: [Int: ToolDisplay] = [:]
+    }
+
+    private struct PendingSubagentChild {
+        let callID: String
+        let child: AsyncSubagentChild
+    }
+
     private let live: [String: ToolDisplay]
     private let nested: [String: [ToolDisplay]]
-    /// Finished job tools by `background` call id, with the id of their result message.
     private var finished: [String: (tool: ToolDisplay, messageID: String)] = [:]
+    private var asyncSubagents: [String: AsyncSubagentLaunch] = [:]
 
     init(messages: [ChatMessage], live: [String: ToolDisplay], nested: [String: [ToolDisplay]]) {
         self.live = live
         self.nested = nested
-        // Job numbers restart with each pi process, so pair every result with the
-        // most recent unanswered `background` call that has its number.
         var pending: [Int: String] = [:]
+        var pendingSubagents: [Int: PendingSubagentChild] = [:]
+        var maxSubagentChildID = 0
         for message in withNested(messages) {
-            for tool in message.tools where tool.name == "background" {
-                if let id = Self.jobID(of: tool) { pending[id] = tool.id }
+            if message.isBackgroundJobResult {
+                for tool in message.tools {
+                    guard let id = tool.backgroundJob?.id else { continue }
+                    if let callID = pending.removeValue(forKey: id) {
+                        finished[callID] = (tool, message.id)
+                    } else if tool.shortName == "subagent",
+                              let pendingChild = pendingSubagents[id],
+                              Self.matches(pendingChild.child, resultTool: tool) {
+                        pendingSubagents.removeValue(forKey: id)
+                        asyncSubagents[pendingChild.callID]?.matched[pendingChild.child.index] = tool
+                    }
+                }
+                continue
             }
-            guard message.isBackgroundJobResult else { continue }
             for tool in message.tools {
-                if let id = tool.backgroundJob?.id, let callID = pending.removeValue(forKey: id) {
-                    finished[callID] = (tool, message.id)
+                if tool.name == "background" {
+                    if let id = Self.jobID(of: tool) { pending[id] = tool.id }
+                } else if tool.shortName == "subagent",
+                          asyncSubagents[tool.id] == nil,
+                          let launch = Self.asyncSubagentLaunch(of: tool) {
+                    let minChildID = launch.children.map(\.id).min() ?? 0
+                    if minChildID > 0, minChildID <= maxSubagentChildID {
+                        pendingSubagents.removeAll()
+                        maxSubagentChildID = 0
+                    }
+                    maxSubagentChildID = max(maxSubagentChildID, launch.children.map(\.id).max() ?? 0)
+                    asyncSubagents[tool.id] = launch
+                    for child in launch.children {
+                        pendingSubagents[Self.subagentJobIDOffset + child.id] = PendingSubagentChild(callID: tool.id, child: child)
+                    }
                 }
             }
         }
+        asyncSubagents = asyncSubagents.filter { !$0.value.matched.isEmpty }
     }
 
     func apply(_ messages: [ChatMessage]) -> [ChatMessage] {
         let messages = withNested(messages)
-        guard !live.isEmpty || !finished.isEmpty else { return messages }
+        guard !live.isEmpty || !finished.isEmpty || !asyncSubagents.isEmpty else { return messages }
         return messages.map { message in
-            guard message.tools.contains(where: { $0.name == "background" }) else { return message }
+            guard !message.isBackgroundJobResult,
+                  message.tools.contains(where: { $0.name == "background" || asyncSubagents[$0.id] != nil }) else {
+                return message
+            }
             var message = message
             message.tools = message.tools.map { row(for: $0) }
             return message
@@ -498,17 +546,18 @@ private struct BackgroundJobRows {
     }
 
     private func row(for tool: ToolDisplay) -> ToolDisplay {
-        guard tool.name == "background" else { return tool }
-        // A delivered result wins over live state, which can outlast it briefly.
-        guard let (result, messageID) = finished[tool.id] else { return live[tool.id] ?? tool }
-        // The output appears once, at the result; this row only links to it.
-        var row = result
-        row.id = tool.id
-        row.result = ""
-        row.details = nil
-        row.images = []
-        row.backgroundJob?.resultMessageID = messageID
-        return row
+        if tool.name == "background" {
+            guard let (result, messageID) = finished[tool.id] else { return live[tool.id] ?? tool }
+            var row = result
+            row.id = tool.id
+            row.result = ""
+            row.details = nil
+            row.images = []
+            row.backgroundJob?.resultMessageID = messageID
+            return row
+        }
+        guard let launch = asyncSubagents[tool.id] else { return tool }
+        return Self.mergedAsyncSubagentRow(tool, launch: launch)
     }
 
     private func withNested(_ messages: [ChatMessage]) -> [ChatMessage] {
@@ -521,10 +570,165 @@ private struct BackgroundJobRows {
         }
     }
 
+    private static func jsonObject(_ json: String?) -> [String: Any]? {
+        guard let data = json?.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
     private static func jobID(of tool: ToolDisplay) -> Int? {
-        guard let data = tool.details?.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return object["id"] as? Int
+        jsonObject(tool.details)?["id"] as? Int
+    }
+
+    private static func asyncSubagentLaunch(of tool: ToolDisplay) -> AsyncSubagentLaunch? {
+        guard let details = jsonObject(tool.details),
+              details["async"] as? Bool == true,
+              let rawChildren = details["children"] as? [[String: Any]],
+              !rawChildren.isEmpty else { return nil }
+        var children: [AsyncSubagentChild] = []
+        children.reserveCapacity(rawChildren.count)
+        for (index, raw) in rawChildren.enumerated() {
+            guard let id = raw["id"] as? Int, id > 0 else { return nil }
+            children.append(AsyncSubagentChild(
+                index: index,
+                id: id,
+                agent: (raw["agent"] as? String)?.nonEmptyTrimmed,
+                backend: (raw["backend"] as? String)?.nonEmptyTrimmed,
+                sessionPath: (raw["sessionPath"] as? String)?.nonEmptyTrimmed
+            ))
+        }
+        return AsyncSubagentLaunch(details: details, children: children)
+    }
+
+    private static func matches(_ child: AsyncSubagentChild, resultTool: ToolDisplay) -> Bool {
+        let details = jsonObject(resultTool.details)
+        let single = (details?["results"] as? [[String: Any]])?.first
+        let args = resultTool.argumentsObject
+        let resultAgent = (single?["agent"] as? String)?.nonEmptyTrimmed
+            ?? (args?["agent"] as? String)?.nonEmptyTrimmed
+        if let expected = child.agent, let actual = resultAgent, expected != actual {
+            return false
+        }
+        let resultBackend = (single?["backend"] as? String)?.nonEmptyTrimmed
+            ?? (args?["backend"] as? String)?.nonEmptyTrimmed
+        if let expected = child.backend, let actual = resultBackend, expected != actual {
+            return false
+        }
+        let resultSessionPath = (single?["sessionPath"] as? String)?.nonEmptyTrimmed
+        if let expected = child.sessionPath, let actual = resultSessionPath, expected != actual {
+            return false
+        }
+        return true
+    }
+
+    private static func mergedAsyncSubagentRow(_ tool: ToolDisplay, launch: AsyncSubagentLaunch) -> ToolDisplay {
+        var updatedDetails = launch.details
+        var results: [Any] = []
+        results.reserveCapacity(launch.children.count)
+        var failedEntries: [(child: AsyncSubagentChild, result: [String: Any])] = []
+        var singleOutput: String?
+
+        for child in launch.children {
+            guard let jobTool = launch.matched[child.index] else {
+                results.append(NSNull())
+                continue
+            }
+            let (resultDict, failed) = subagentResult(for: child, from: jobTool)
+            results.append(resultDict)
+            if failed {
+                failedEntries.append((child, resultDict))
+            } else if launch.children.count == 1 {
+                singleOutput = (resultDict["finalOutput"] as? String)?.nonEmptyTrimmed
+            }
+        }
+
+        updatedDetails["results"] = results
+        var row = tool
+        row.details = jsonString(updatedDetails)
+
+        if !failedEntries.isEmpty {
+            row.status = .failed
+            row.isError = true
+            if launch.children.count == 1, let first = failedEntries.first {
+                row.result = subagentFailureSummary(first.result) ?? "Subagent failed"
+            } else if failedEntries.count == 1, let first = failedEntries.first {
+                let name = (first.result["agent"] as? String)?.nonEmptyTrimmed ?? first.child.agent ?? "subagent"
+                if let summary = subagentFailureSummary(first.result) {
+                    row.result = "\(name): \(summary)"
+                } else {
+                    row.result = "\(name) failed"
+                }
+            } else {
+                row.result = "\(failedEntries.count) of \(launch.children.count) subagents failed"
+            }
+        } else if let singleOutput {
+            row.result = singleOutput
+        }
+        return row
+    }
+
+    private static func subagentResult(for child: AsyncSubagentChild, from jobTool: ToolDisplay) -> ([String: Any], Bool) {
+        let jobDetails = jsonObject(jobTool.details)
+        var dict = (jobDetails?["results"] as? [[String: Any]])?.first ?? [:]
+        let args = jobTool.argumentsObject
+
+        if (dict["agent"] as? String)?.nonEmptyTrimmed == nil,
+           let agent = child.agent ?? (args?["agent"] as? String)?.nonEmptyTrimmed {
+            dict["agent"] = agent
+        }
+        if (dict["backend"] as? String)?.nonEmptyTrimmed == nil,
+           let backend = child.backend ?? (args?["backend"] as? String)?.nonEmptyTrimmed {
+            dict["backend"] = backend
+        }
+        if dict["task"] == nil, let task = args?["task"] as? String {
+            dict["task"] = task
+        }
+        if (dict["model"] as? String)?.nonEmptyTrimmed == nil,
+           let model = (args?["model"] as? String)?.nonEmptyTrimmed {
+            dict["model"] = model
+        }
+        if (dict["thinkingLevel"] as? String)?.nonEmptyTrimmed == nil,
+           let thinkingLevel = (args?["thinkingLevel"] as? String)?.nonEmptyTrimmed {
+            dict["thinkingLevel"] = thinkingLevel
+        }
+
+        let jobFailed = jobTool.status == .failed || jobTool.isError
+        let resultFailed = isFailedSubagentResult(dict)
+        let failed = jobFailed || resultFailed
+        let outputText = jobTool.result.nonEmptyTrimmed.flatMap { $0 == "(no output)" ? nil : $0 }
+
+        if failed {
+            if !resultFailed {
+                dict["exitCode"] = 1
+                if dict["stopReason"] == nil { dict["stopReason"] = "error" }
+            }
+            if (dict["errorMessage"] as? String)?.nonEmptyTrimmed == nil,
+               (dict["stderr"] as? String)?.nonEmptyTrimmed == nil,
+               let outputText {
+                dict["errorMessage"] = outputText
+            }
+        } else {
+            if dict["exitCode"] == nil { dict["exitCode"] = 0 }
+            if let outputText {
+                dict["finalOutput"] = outputText
+            }
+        }
+        return (dict, failed)
+    }
+
+    private static func isFailedSubagentResult(_ result: [String: Any]) -> Bool {
+        if let exitCode = result["exitCode"] as? Int, exitCode != 0 && exitCode != -1 { return true }
+        if let stopReason = result["stopReason"] as? String, ["error", "aborted"].contains(stopReason) { return true }
+        return false
+    }
+
+    private static func subagentFailureSummary(_ result: [String: Any]) -> String? {
+        if let text = (result["errorMessage"] as? String)?.nonEmptyTrimmed { return text }
+        if let text = (result["stderr"] as? String)?.nonEmptyTrimmed { return text }
+        if result["stopReason"] as? String == "aborted" { return "Subagent aborted" }
+        if let exitCode = result["exitCode"] as? Int, exitCode != 0 && exitCode != -1 {
+            return "Exited with code \(exitCode)"
+        }
+        return nil
     }
 }
 
@@ -697,15 +901,18 @@ private struct TranscriptToolPresentation {
                 items.append(.activity(id: "activity-\(group.id)"))
             } else if let group = groupByHostMessageID[message.id] {
                 items.append(.toolGroup(group))
-                // Legacy output and widgets whose markers were omitted still
-                // have a fallback. Referenced widgets render only in the reply.
-                let groupMessages = groups[group.id]?.messages ?? []
-                let references = groupMessages.filter { $0.role == .assistant }
-                    .reduce(into: Set<String>()) { $0.formUnion(HTMLArtifact.references(in: $1.text)) }
-                if !group.isActive, !groupMessages.contains(where: { $0.isStreaming }) {
-                    for tool in group.tools {
-                        if let artifact = HTMLArtifact(tool: tool), !references.contains(artifact.reference) {
-                            items.append(.htmlArtifact(artifact))
+                if !group.isActive {
+                    let htmlTools = group.tools.filter { $0.shortName == "html_render" && $0.status == .succeeded && !$0.isError }
+                    if !htmlTools.isEmpty {
+                        let groupMessages = groups[group.id]?.messages ?? []
+                        if !groupMessages.contains(where: { $0.isStreaming }) {
+                            let references = groupMessages.filter { $0.role == .assistant }
+                                .reduce(into: Set<String>()) { $0.formUnion(HTMLArtifact.references(in: $1.text)) }
+                            for tool in htmlTools {
+                                if let artifact = HTMLArtifact(tool: tool), !references.contains(artifact.reference) {
+                                    items.append(.htmlArtifact(artifact))
+                                }
+                            }
                         }
                     }
                 }

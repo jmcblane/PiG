@@ -6,28 +6,25 @@ import WebKit
 // trackpad phases/momentum and the transcript's normal user-scroll handling.
 final class ChatWidgetWKWebView: WKWebView {
     var contentHeight: CGFloat = 0
-    private var scrollMonitor: Any?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        stopMonitoringScroll()
-        guard window != nil else { return }
-        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, self.forwardScrollToChat(event) else { return event }
-            return nil
+        if window != nil {
+            ChatWidgetScrollMonitor.shared.register(self)
+        } else {
+            ChatWidgetScrollMonitor.shared.unregister(self)
         }
     }
 
     func stopMonitoringScroll() {
-        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
-        scrollMonitor = nil
+        ChatWidgetScrollMonitor.shared.unregister(self)
     }
 
     deinit {
-        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        ChatWidgetScrollMonitor.shared.unregister(self)
     }
 
-    private func forwardScrollToChat(_ event: NSEvent) -> Bool {
+    fileprivate func forwardScrollToChat(_ event: NSEvent) -> Bool {
         guard let window, event.window === window, !isHiddenOrHasHiddenAncestor,
               visibleRect.contains(convert(event.locationInWindow, from: nil)),
               abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
@@ -35,11 +32,35 @@ final class ChatWidgetWKWebView: WKWebView {
               let scrollView = superview?.enclosingScrollView,
               let contentView = window.contentView else { return false }
 
-        // Ignore events over a different view layered above this widget, such
-        // as the split terminal, a popover, or a native overlay control.
         let point = contentView.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
         guard let hit = contentView.hitTest(point), hit === self || hit.isDescendant(of: self) else { return false }
         scrollView.scrollWheel(with: event)
         return true
+    }
+}
+
+private final class ChatWidgetScrollMonitor {
+    static let shared = ChatWidgetScrollMonitor()
+    private let views = NSHashTable<ChatWidgetWKWebView>.weakObjects()
+    private var monitor: Any?
+
+    func register(_ view: ChatWidgetWKWebView) {
+        views.add(view)
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            for candidate in self.views.allObjects {
+                if candidate.forwardScrollToChat(event) { return nil }
+            }
+            return event
+        }
+    }
+
+    func unregister(_ view: ChatWidgetWKWebView) {
+        views.remove(view)
+        if views.allObjects.isEmpty, let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
     }
 }

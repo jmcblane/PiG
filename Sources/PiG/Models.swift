@@ -1572,17 +1572,41 @@ extension String {
     }
 }
 
+private enum SidebarDateFormatters {
+    private static let lock = NSLock()
+    private static let today: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "h:mm a"
+        return f
+    }()
+    private static let thisYear: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d"
+        return f
+    }()
+    private static let older: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MMM d, yyyy"
+        return f
+    }()
+
+    static func string(for date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return today.string(from: date)
+        } else if calendar.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return thisYear.string(from: date)
+        } else {
+            return older.string(from: date)
+        }
+    }
+}
+
 extension Date {
     var sidebarLabel: String {
-        let formatter = DateFormatter()
-        if Calendar.current.isDateInToday(self) {
-            formatter.dateFormat = "h:mm a"
-        } else if Calendar.current.isDate(self, equalTo: Date(), toGranularity: .year) {
-            formatter.dateFormat = "MMM d"
-        } else {
-            formatter.dateFormat = "MMM d, yyyy"
-        }
-        return formatter.string(from: self)
+        SidebarDateFormatters.string(for: self)
     }
 }
 

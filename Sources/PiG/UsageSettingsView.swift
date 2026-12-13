@@ -258,12 +258,25 @@ private struct UsageSettingsContent: View {
 }
 
 private struct UpdatedTimestampLabel: View {
+    private static let formatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter
+    }()
+
     @Environment(\.appTheme) private var appTheme
+    @ObservedObject private var occlusion = AppOcclusion.shared
     let date: Date
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            Text(label(relativeTo: context.date))
+        if occlusion.isVisible {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                Text(label(relativeTo: context.date))
+                    .font(AppFonts.ui(11.5))
+                    .foregroundStyle(appTheme.muted)
+            }
+        } else {
+            Text(label(relativeTo: Date()))
                 .font(AppFonts.ui(11.5))
                 .foregroundStyle(appTheme.muted)
         }
@@ -272,8 +285,6 @@ private struct UpdatedTimestampLabel: View {
     private func label(relativeTo now: Date) -> String {
         let elapsed = now.timeIntervalSince(date)
         if elapsed < 45 { return "Updated just now" }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        return "Updated \(formatter.localizedString(for: date, relativeTo: now))"
+        return "Updated \(Self.formatter.localizedString(for: date, relativeTo: now))"
     }
 }

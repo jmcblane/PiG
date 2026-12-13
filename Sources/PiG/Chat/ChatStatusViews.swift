@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import ImageIO
+import QuartzCore
 
 enum UsageLimitStyle {
     static func meterColor(percent: Int?, role: UsageLimitWindowRole, hasError: Bool = false, theme: AppTheme) -> Color {
@@ -368,51 +369,156 @@ struct SignalMarch: View {
     var tone: Tone = .accent
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || !occlusion.isVisible)) { timeline in
-            let time = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
-            HStack(spacing: presentation == .compact ? 1.5 : 2) {
-                ForEach(0..<5, id: \.self) { index in
-                    let strength = signalStrength(time, index: index)
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(color)
-                        .frame(
-                            width: presentation == .compact ? 1.5 : 2,
-                            height: minimumHeight + CGFloat(strength) * heightRange
-                        )
-                        .opacity(0.25 + strength * 0.75)
-                }
-            }
-            .frame(height: presentation == .compact ? 12 : 14)
-            .fixedSize()
-        }
+        let barWidth: CGFloat = presentation == .compact ? 1.5 : 2
+        let spacing: CGFloat = presentation == .compact ? 1.5 : 2
+        let totalWidth = barWidth * 5 + spacing * 4
+        let totalHeight: CGFloat = presentation == .compact ? 12 : 14
+
+        SignalMarchLayerView(
+            color: nsColor,
+            compact: presentation == .compact,
+            animating: !reduceMotion && occlusion.isVisible
+        )
+        .frame(width: totalWidth, height: totalHeight)
+        .fixedSize()
         .accessibilityHidden(true)
     }
 
-    private var color: Color {
+    private var nsColor: NSColor {
         switch tone {
-        case .accent: return appTheme.brass
-        case .muted: return appTheme.muted
+        case .accent: return appTheme.palette.accent.nsColor
+        case .muted: return appTheme.palette.muted.nsColor
+        }
+    }
+}
+
+private struct SignalMarchLayerView: NSViewRepresentable {
+    let color: NSColor
+    let compact: Bool
+    let animating: Bool
+
+    func makeNSView(context: Context) -> SignalMarchNSView {
+        let view = SignalMarchNSView()
+        view.configure(color: color, compact: compact, animating: animating)
+        return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SignalMarchNSView, context: Context) -> CGSize? {
+        let barWidth: CGFloat = compact ? 1.5 : 2
+        let spacing: CGFloat = compact ? 1.5 : 2
+        return CGSize(width: barWidth * 5 + spacing * 4, height: compact ? 12 : 14)
+    }
+
+    func updateNSView(_ nsView: SignalMarchNSView, context: Context) {
+        nsView.configure(color: color, compact: compact, animating: animating)
+    }
+}
+
+private final class SignalMarchNSView: NSView {
+    private static let staticStrengths: [CGFloat] = [0.18, 0.48, 0.78, 0.42, 0.22]
+    private var bars: [CALayer] = []
+    private var currentColor: NSColor?
+    private var currentCompact: Bool?
+    private var isAnimating = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        for _ in 0..<5 {
+            let bar = CALayer()
+            bar.cornerRadius = 1
+            layer?.addSublayer(bar)
+            bars.append(bar)
         }
     }
 
-    private var minimumHeight: CGFloat {
-        presentation == .compact ? 3 : 4
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncAnimations()
     }
 
-    private var heightRange: CGFloat {
-        presentation == .compact ? 8 : 10
-    }
+    func configure(color: NSColor, compact: Bool, animating: Bool) {
+        let geometryChanged = currentCompact != compact
+        let colorChanged = currentColor != color
+        let animationChanged = isAnimating != animating
+        currentColor = color
+        currentCompact = compact
+        isAnimating = animating
 
-    private func signalStrength(_ time: TimeInterval, index: Int) -> Double {
-        guard !reduceMotion else {
-            return [0.18, 0.48, 0.78, 0.42, 0.22][index]
+        if geometryChanged {
+            let barWidth: CGFloat = compact ? 1.5 : 2
+            let spacing: CGFloat = compact ? 1.5 : 2
+            let containerHeight: CGFloat = compact ? 12 : 14
+            let maxHeight: CGFloat = compact ? 11 : 14
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (index, bar) in bars.enumerated() {
+                let x = CGFloat(index) * (barWidth + spacing) + barWidth / 2
+                bar.bounds = CGRect(x: 0, y: 0, width: barWidth, height: maxHeight)
+                bar.position = CGPoint(x: x, y: containerHeight / 2)
+            }
+            CATransaction.commit()
         }
-        let cycle = 1.05
-        let delay = Double(index) * 0.11
-        let rawPhase = (time - delay).truncatingRemainder(dividingBy: cycle)
-        let phase = (rawPhase < 0 ? rawPhase + cycle : rawPhase) / cycle
-        let linear = max(0, 1 - abs(phase - 0.45) / 0.20)
-        return linear * linear * (3 - 2 * linear)
+
+        if colorChanged {
+            let cgColor = color.cgColor
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for bar in bars { bar.backgroundColor = cgColor }
+            CATransaction.commit()
+        }
+
+        if geometryChanged || animationChanged {
+            syncAnimations()
+        }
+    }
+
+    private func syncAnimations() {
+        let compact = currentCompact ?? false
+        let minHeight: CGFloat = compact ? 3 : 4
+        let heightRange: CGFloat = compact ? 8 : 10
+        let maxHeight = minHeight + heightRange
+        let minScale = minHeight / maxHeight
+
+        guard isAnimating, window != nil else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (index, bar) in bars.enumerated() {
+                bar.removeAnimation(forKey: "signalMarch")
+                let s = Self.staticStrengths[index]
+                let scale = (minHeight + s * heightRange) / maxHeight
+                bar.transform = CATransform3DMakeScale(1, scale, 1)
+                bar.opacity = Float(0.25 + s * 0.75)
+            }
+            CATransaction.commit()
+            return
+        }
+
+        let cycle: CFTimeInterval = 1.05
+        let keyTimes: [NSNumber] = [0.0, 0.25, 0.35, 0.45, 0.55, 0.65, 1.0]
+        let midScale = minScale + 0.5 * (1 - minScale)
+
+        let scaleAnim = CAKeyframeAnimation(keyPath: "transform.scale.y")
+        scaleAnim.values = [minScale, minScale, midScale, 1.0, midScale, minScale, minScale]
+        scaleAnim.keyTimes = keyTimes
+
+        let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
+        opacityAnim.values = [0.25, 0.25, 0.625, 1.0, 0.625, 0.25, 0.25]
+        opacityAnim.keyTimes = keyTimes
+
+        let now = CACurrentMediaTime()
+        for (index, bar) in bars.enumerated() {
+            let group = CAAnimationGroup()
+            group.animations = [scaleAnim, opacityAnim]
+            group.duration = cycle
+            group.repeatCount = .infinity
+            group.isRemovedOnCompletion = false
+            group.beginTime = now - cycle + Double(index) * 0.11
+            bar.add(group, forKey: "signalMarch")
+        }
     }
 }
 

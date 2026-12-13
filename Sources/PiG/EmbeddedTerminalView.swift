@@ -24,6 +24,10 @@ struct EmbeddedTerminalView: NSViewRepresentable {
         return view
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ShellTerminalView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
     func updateNSView(_ view: ShellTerminalView, context: Context) {
         context.coordinator.onExit = onExit
         context.coordinator.onTitleChange = onTitleChange

@@ -202,6 +202,7 @@ struct TerminalWorkspaceView: View {
     @Environment(\.appTheme) private var appTheme
     let tabs: [TerminalTabState]
     let activeTabID: UUID?
+    let isVisible: Bool
     let selectTab: (UUID) -> Void
     let closeTab: (UUID) -> Void
     let newTab: () -> Void
@@ -224,7 +225,7 @@ struct TerminalWorkspaceView: View {
                 ForEach(tabs) { tab in
                     EmbeddedTerminalView(
                         workingDirectoryPath: tab.workingDirectoryPath,
-                        isActive: tab.id == activeTabID,
+                        isActive: isVisible && tab.id == activeTabID,
                         onExit: { onExit(tab.id) },
                         onTitleChange: { onTitleChange(tab.id, $0) }
                     )

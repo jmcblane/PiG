@@ -537,18 +537,27 @@ private struct TimeZoneSelectionControl: View {
 
 private struct ScheduleStatus: View {
     @Environment(\.appTheme) private var appTheme
+    @ObservedObject private var occlusion = AppOcclusion.shared
     let models: [ModelInfo]
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let activeID = DefaultModelSchedule.effectiveModelID(at: context.date) ?? "Not selected"
-            let activeName = models.first(where: { $0.id == activeID })?.displayName ?? activeID
-            GlowRow("Active for new chats") {
-                Text(activeName)
-                    .font(AppFonts.ui(12.5))
-                    .foregroundStyle(appTheme.secondaryText)
-                    .lineLimit(1)
+        if occlusion.isVisible {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                row(at: context.date)
             }
+        } else {
+            row(at: Date())
+        }
+    }
+
+    private func row(at date: Date) -> some View {
+        let activeID = DefaultModelSchedule.effectiveModelID(at: date) ?? "Not selected"
+        let activeName = models.first(where: { $0.id == activeID })?.displayName ?? activeID
+        return GlowRow("Active for new chats") {
+            Text(activeName)
+                .font(AppFonts.ui(12.5))
+                .foregroundStyle(appTheme.secondaryText)
+                .lineLimit(1)
         }
     }
 }

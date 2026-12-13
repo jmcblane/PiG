@@ -65,7 +65,9 @@ private struct SubagentPresentation: @unchecked Sendable {
     init(tool: ToolDisplay) {
         let args = tool.argumentsObject ?? [:]
         let details = Self.jsonObject(tool.details)
-        let results = details?["results"] as? [[String: Any]] ?? []
+        let results: [[String: Any]?] = (details?["results"] as? [Any])?.map { $0 as? [String: Any] } ?? []
+        let children = details?["children"] as? [[String: Any]] ?? []
+        let isAsync = details?["async"] as? Bool == true
 
         let resolvedMode: Mode
         let specs: [[String: Any]]
@@ -89,40 +91,59 @@ private struct SubagentPresentation: @unchecked Sendable {
         }
         mode = resolvedMode
 
-        let fallbackToToolResult = resolvedMode == .single && details == nil && !tool.result.isEmpty
-        let count = resolvedMode == .single ? min(1, max(specs.count, results.count)) : max(specs.count, results.count)
+        let fallbackToToolResult = !isAsync && resolvedMode == .single && details == nil && !tool.result.isEmpty
+        let itemCount = max(specs.count, max(children.count, results.count))
+        let count = resolvedMode == .single ? min(1, itemCount) : itemCount
         runs = (0..<count).map { index in
             let spec = index < specs.count ? specs[index] : [:]
+            let child = index < children.count ? children[index] : nil
             let result = index < results.count ? results[index] : nil
             let fallbackName = resolvedMode == .chain ? "step-\(index + 1)" : "subagent"
             let name = (result?["agent"] as? String)?.nonEmptyTrimmed
+                ?? (child?["agent"] as? String)?.nonEmptyTrimmed
                 ?? (spec["agent"] as? String)?.nonEmptyTrimmed
                 ?? fallbackName
             let status = Self.status(
                 mode: resolvedMode,
+                isAsync: isAsync,
                 index: index,
                 resultCount: results.count,
+                child: child,
                 result: result,
                 toolStatus: tool.status
             )
             var activity = Self.outputItems(result?["messages"])
             var finalText: String?
-            if status == .succeeded, let last = activity.last, last.kind == .text {
-                finalText = last.text
-                activity.removeLast()
+            if status == .succeeded {
+                if let last = activity.last, last.kind == .text {
+                    finalText = last.text
+                    activity.removeLast()
+                } else if let fallback = (result?["finalOutput"] as? String)?.nonEmptyTrimmed {
+                    finalText = fallback
+                }
             }
             var error: String?
             if status == .failed {
                 error = (result?["errorMessage"] as? String)?.nonEmptyTrimmed
                     ?? (result?["stderr"] as? String)?.nonEmptyTrimmed
+                    ?? (activity.isEmpty ? Self.fallbackError(result) : nil)
             }
             if activity.isEmpty && finalText == nil && fallbackToToolResult {
                 if status == .failed { error = error ?? tool.result.nonEmptyTrimmed } else { finalText = tool.result }
             }
+            let inheritedModel: String? = {
+                guard (spec["provider"] as? String)?.nonEmptyTrimmed == nil else { return nil }
+                let specBackend = (spec["backend"] as? String)?.nonEmptyTrimmed
+                let argsBackend = (args["backend"] as? String)?.nonEmptyTrimmed
+                guard specBackend == nil || specBackend == argsBackend else { return nil }
+                return (args["model"] as? String)?.nonEmptyTrimmed
+            }()
             return SubagentRun(
                 id: resolvedMode == .parallel ? "\(index).0" : "0.\(index)",
                 name: name,
-                model: (result?["model"] as? String)?.nonEmptyTrimmed ?? (spec["model"] as? String)?.nonEmptyTrimmed,
+                model: (result?["model"] as? String)?.nonEmptyTrimmed
+                    ?? (spec["model"] as? String)?.nonEmptyTrimmed
+                    ?? inheritedModel,
                 thinking: (result?["thinkingLevel"] as? String)?.nonEmptyTrimmed
                     ?? (spec["thinkingLevel"] as? String)?.nonEmptyTrimmed
                     ?? (args["thinkingLevel"] as? String)?.nonEmptyTrimmed,
@@ -195,11 +216,28 @@ private struct SubagentPresentation: @unchecked Sendable {
 
     private static func status(
         mode: Mode,
+        isAsync: Bool,
         index: Int,
         resultCount: Int,
+        child: [String: Any]?,
         result: [String: Any]?,
         toolStatus: ToolStatus
     ) -> SubagentRunStatus {
+        if isAsync {
+            if let result {
+                if isFailed(result) { return .failed }
+                if (result["exitCode"] as? Int) == -1 { return .running }
+                return .succeeded
+            }
+            switch child?["status"] as? String {
+            case "queued": return .queued
+            case "running": return .running
+            case "completed": return .succeeded
+            case "failed", "aborted", "killed": return .failed
+            default: return toolStatus == .failed ? .failed : .queued
+            }
+        }
+
         if mode == .single {
             if toolStatus == .failed { return .failed }
             if toolStatus == .running { return .running }
@@ -227,6 +265,15 @@ private struct SubagentPresentation: @unchecked Sendable {
             return toolStatus == .failed && index == resultCount ? .failed : .queued
         }
         return isFailed(result) ? .failed : .succeeded
+    }
+
+    private static func fallbackError(_ result: [String: Any]?) -> String? {
+        guard let result else { return nil }
+        if result["stopReason"] as? String == "aborted" { return "Subagent aborted" }
+        if let exitCode = result["exitCode"] as? Int, exitCode != 0 && exitCode != -1 {
+            return "Exited with code \(exitCode)"
+        }
+        return nil
     }
 
     private static func isFailed(_ result: [String: Any]?) -> Bool {
@@ -312,7 +359,7 @@ struct SubagentToolDetailsView: View {
             }
         }
         .frame(maxWidth: 760, alignment: .leading)
-        .task(id: presentationTaskID) {
+        .task(id: tool) {
             let tool = tool
             let value = await Task.detached(priority: .utility) {
                 SubagentPresentation(tool: tool)
@@ -321,10 +368,6 @@ struct SubagentToolDetailsView: View {
             observe(value)
             presentation = value
         }
-    }
-
-    private var presentationTaskID: String {
-        "\(tool.id)|\(tool.status.rawValue)|\(tool.arguments.count)|\(tool.result.count)|\(tool.details?.count ?? 0)"
     }
 
     private func observe(_ next: SubagentPresentation) {

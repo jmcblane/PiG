@@ -15,6 +15,10 @@ struct ReliableBottomScrollView<Content: View>: NSViewRepresentable {
         Coordinator(isAtBottom: $isAtBottom)
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
         scrollView.drawsBackground = false

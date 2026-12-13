@@ -53,14 +53,25 @@ enum SessionParser {
         }.value
     }
 
+    private static let isoLock = NSLock()
+    private static let isoFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private static func parseISO(_ text: String) -> Date? {
+        isoLock.lock()
+        defer { isoLock.unlock() }
+        return isoFormatter.date(from: text)
+    }
+
     static func parseSummaryFile(_ url: URL) -> SessionSummary? {
         var rawProjectPath: String?
         var parentSessionPath: String?
         var isChildSession = false
         var delegationTitle: String?
         var entries: [SummaryEntry] = []
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         var lineNumber = 0
 
         guard enumerateLines(in: url, body: { line in
@@ -115,7 +126,7 @@ enum SessionParser {
             filePath: url.path,
             projectPath: projectPath,
             title: title,
-            timestamp: branch.last?.timestampText.flatMap { iso.date(from: $0) } ?? fileDate(url) ?? Date.distantPast,
+            timestamp: branch.last?.timestampText.flatMap(parseISO) ?? fileDate(url) ?? Date.distantPast,
             messageCount: branch.filter { $0.role == "user" || $0.role == "assistant" }.count,
             named: name != nil,
             parentSessionPath: parentSessionPath,
@@ -132,8 +143,6 @@ enum SessionParser {
 
         var header: [String: Any] = [:]
         var entries: [RawEntry] = []
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
 
         for (index, line) in lines.enumerated() {
             guard let dict = parseJSONLine(line), let type = dict["type"] as? String else { continue }
@@ -141,7 +150,7 @@ enum SessionParser {
                 header = dict
                 continue
             }
-            let timestamp = (dict["timestamp"] as? String).flatMap { iso.date(from: $0) }
+            let timestamp = (dict["timestamp"] as? String).flatMap(parseISO)
             entries.append(RawEntry(
                 id: dict["id"] as? String,
                 parentId: dict["parentId"] as? String,
@@ -184,11 +193,9 @@ enum SessionParser {
     static func parseEntriesResponse(_ data: Any) -> [ChatMessage]? {
         guard let dict = data as? [String: Any],
               let rawEntries = dict["entries"] as? [[String: Any]] else { return nil }
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let entries = rawEntries.compactMap { entry -> RawEntry? in
             guard let type = entry["type"] as? String else { return nil }
-            let timestamp = (entry["timestamp"] as? String).flatMap { iso.date(from: $0) }
+            let timestamp = (entry["timestamp"] as? String).flatMap(parseISO)
             return RawEntry(
                 id: entry["id"] as? String,
                 parentId: entry["parentId"] as? String,

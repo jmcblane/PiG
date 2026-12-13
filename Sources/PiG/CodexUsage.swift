@@ -361,7 +361,7 @@ enum ClaudeUsageService {
     }
 }
 
-// `agy -p /usage` reports quota per model group, each with 5-hour and weekly buckets.
+// `agy usage --json` reports quota per model group, each with 5-hour and weekly buckets.
 // One fetch serves every model for a minute; the selected model picks its group.
 enum AntigravityUsageService {
     static func fetch(modelName: String, forceRefresh: Bool = false) async throws -> UsageLimitSnapshot {
@@ -370,15 +370,34 @@ enum AntigravityUsageService {
         return makeSnapshot(groups: groups, modelName: modelName)
     }
 
-    static func makeSnapshot(groups: [AntigravityUsageGroup], modelName: String) -> UsageLimitSnapshot {
+    static func usageArguments(for executable: URL) -> [String] {
+        (executable.path == "/usr/bin/env" ? ["agy"] : []) + ["usage", "--json"]
+    }
+
+    static func parseGroups(from data: Data) throws -> [AntigravityUsageGroup] {
+        let decoded = try JSONDecoder().decode(AntigravityUsageResponse.self, from: data)
+        if let status = decoded.status?.nonEmptyTrimmed, status.uppercased() != "SUCCESS" {
+            let detail = decoded.error?.nonEmptyTrimmed ?? decoded.response?.nonEmptyTrimmed ?? status
+            throw FetchError.agyCommandFailed(detail)
+        }
+        return decoded.command?.data?.groups ?? []
+    }
+
+    static func parseSnapshot(from data: Data, modelName: String, now: Date = Date()) throws -> UsageLimitSnapshot {
+        let groups = try parseGroups(from: data)
+        guard !groups.isEmpty else { throw FetchError.invalidResponse(ACPProvider.antigravityDisplayName) }
+        return makeSnapshot(groups: groups, modelName: modelName, now: now)
+    }
+
+    static func makeSnapshot(groups: [AntigravityUsageGroup], modelName: String, now: Date = Date()) -> UsageLimitSnapshot {
         let trimmedModel = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
         let isOverview = trimmedModel.isEmpty
         let selected = isOverview ? groups[0] : group(for: trimmedModel, in: groups)
         let ordered = isOverview ? groups : ([selected] + groups.filter { $0.name != selected.name })
         return UsageLimitSnapshot(
             serviceName: ACPProvider.antigravityDisplayName,
-            primary: window(selected, kind: "5h", label: "5h", role: .primary),
-            weekly: window(selected, kind: "weekly", label: "Weekly", role: .weekly),
+            primary: window(selected, kind: "5h", label: "5h", role: .primary, now: now),
+            weekly: window(selected, kind: "weekly", label: "Weekly", role: .weekly, now: now),
             details: ordered.flatMap { group in
                 let isActive = isOverview || group.name == selected.name
                 let subtitle = memberSubtitle(group)
@@ -402,7 +421,8 @@ enum AntigravityUsageService {
                         role: role,
                         groupName: group.name,
                         groupSubtitle: subtitle,
-                        isActiveGroup: isActive
+                        isActiveGroup: isActive,
+                        now: now
                     )
                 }
             }
@@ -450,18 +470,27 @@ enum AntigravityUsageService {
 
     private static func runUsageCommand() throws -> [AntigravityUsageGroup] {
         let executable = ACPPaths.antigravityExecutable
-        let prefix = executable.path == "/usr/bin/env" ? ["agy"] : []
         let result = try ProcessRunner.capture(
             executable: executable,
-            arguments: prefix + ["-p", "/usage", "--output-format", "json"],
+            arguments: usageArguments(for: executable),
             environment: PiEnvironment.merged(), timeout: 25
         )
         guard result.status == 0 else {
-            let errorText = String(data: result.stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw FetchError.agyCommandFailed(errorText?.isEmpty == false ? errorText! : "exit \(result.status)")
+            let errorText = commandErrorMessage(stderr: result.stderr, stdout: result.stdout)
+            throw FetchError.agyCommandFailed(errorText ?? "exit \(result.status)")
         }
-        let decoded = try JSONDecoder().decode(AntigravityUsageResponse.self, from: result.stdout)
-        return decoded.command?.data?.groups ?? []
+        return try parseGroups(from: result.stdout)
+    }
+
+    private static func commandErrorMessage(stderr: Data, stdout: Data) -> String? {
+        if let err = String(data: stderr, encoding: .utf8)?.nonEmptyTrimmed {
+            return err
+        }
+        if let decoded = try? JSONDecoder().decode(AntigravityUsageResponse.self, from: stdout),
+           let detail = decoded.error?.nonEmptyTrimmed ?? decoded.response?.nonEmptyTrimmed {
+            return detail
+        }
+        return String(data: stdout, encoding: .utf8)?.nonEmptyTrimmed
     }
 
     private static func group(for modelName: String, in groups: [AntigravityUsageGroup]) -> AntigravityUsageGroup {
@@ -494,8 +523,8 @@ enum AntigravityUsageService {
             .filter { !$0.isEmpty }
     }
 
-    private static func window(_ group: AntigravityUsageGroup, kind: String, label: String, role: UsageLimitWindowRole) -> UsageLimitWindow? {
-        group.buckets.first { $0.window?.lowercased() == kind }.flatMap { window($0, label: label, role: role) }
+    private static func window(_ group: AntigravityUsageGroup, kind: String, label: String, role: UsageLimitWindowRole, now: Date) -> UsageLimitWindow? {
+        group.buckets.first { $0.window?.lowercased() == kind }.flatMap { window($0, label: label, role: role, now: now) }
     }
 
     private static func window(
@@ -504,12 +533,16 @@ enum AntigravityUsageService {
         role: UsageLimitWindowRole,
         groupName: String? = nil,
         groupSubtitle: String? = nil,
-        isActiveGroup: Bool = true
+        isActiveGroup: Bool = true,
+        now: Date = Date()
     ) -> UsageLimitWindow? {
         guard let fraction = bucket.remainingFraction, fraction.isFinite else { return nil }
-        let resetText = bucket.resetTime
-            .flatMap { ISO8601DateFormatter().date(from: $0) }
-            .map { "in \(UsageLimitHelpers.formatDuration($0.timeIntervalSinceNow))" }
+        let resetText: String? = bucket.resetTime
+            .flatMap(UsageLimitHelpers.parseISO8601)
+            .flatMap { date in
+                guard date.timeIntervalSince1970 > 0 else { return nil }
+                return "in \(UsageLimitHelpers.formatDuration(date.timeIntervalSince(now)))"
+            }
         return UsageLimitWindow(
             label: label,
             remainingPercent: UsageLimitHelpers.clamp(Int((fraction * 100).rounded()), 0, 100),
@@ -549,7 +582,7 @@ enum GrokUsageService {
         let usedPercent = config.creditUsagePercent ?? 0
         let periodLabel = config.currentPeriod?.type?.uppercased().contains("MONTHLY") == true ? "Monthly" : "Weekly"
         let resetText = resetISO
-            .flatMap(parseISO8601)
+            .flatMap(UsageLimitHelpers.parseISO8601)
             .map { "in \(UsageLimitHelpers.formatDuration(max(0, $0.timeIntervalSince(now))))" }
         let primary = UsageLimitWindow(
             label: periodLabel,
@@ -585,18 +618,26 @@ enum GrokUsageService {
             role: .weekly
         )
     }
-
-    private static func parseISO8601(_ text: String) -> Date? {
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFraction.date(from: text) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: text)
-    }
 }
 
 private enum UsageLimitHelpers {
+    private static let isoLock = NSLock()
+    private static let isoWithFraction: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let isoPlain: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    static func parseISO8601(_ text: String) -> Date? {
+        isoLock.lock()
+        defer { isoLock.unlock() }
+        return isoWithFraction.date(from: text) ?? isoPlain.date(from: text)
+    }
     static func authEntries() throws -> [String: Any] {
         let url = PiPaths.agentDir.appendingPathComponent("auth.json")
         let data = try Data(contentsOf: url)
@@ -668,6 +709,9 @@ private struct CodexWindowResponse: Decodable {
 }
 
 private struct AntigravityUsageResponse: Decodable {
+    var status: String?
+    var response: String?
+    var error: String?
     var command: Command?
 
     struct Command: Decodable {

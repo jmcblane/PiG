@@ -67,7 +67,10 @@ final class HermesChatController: ObservableObject, Identifiable {
 
     /// Loads the cached transcript, then reconnects and recovers any in-flight run.
     func load() async {
-        guard !loaded else { return }
+        if loaded {
+            session?.syncIfIdle()
+            return
+        }
         loaded = true
         stopped = false
         errorText = nil
@@ -114,6 +117,10 @@ final class HermesChatController: ObservableObject, Identifiable {
                 self.eventHandler(.log("Hermes model refresh failed: \(error.localizedDescription)"))
             }
         }
+    }
+
+    func syncIfIdle() {
+        session?.syncIfIdle()
     }
 
     func send(_ text: String) async {

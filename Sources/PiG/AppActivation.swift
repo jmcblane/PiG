@@ -81,6 +81,7 @@ final class PiGAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     func applicationDidBecomeActive(_ notification: Notification) {
         MainActor.assumeIsolated {
             model?.markSelectedACPChatRead()
+            model?.selectedHermesController?.syncIfIdle()
         }
     }
 

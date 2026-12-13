@@ -120,6 +120,8 @@ final class PiRPCClient {
     private let fastRequestTimeout: TimeInterval = 15
     private var process: Process?
     private var stdin: Pipe?
+    private var stdoutPipe: Pipe?
+    private var stderrPipe: Pipe?
     private var pendingRequests: [String: PendingRequest] = [:]
     private var writeQueue = DispatchQueue(label: "PiRPCClient.stdin.write")
     private var outputDecoder: RPCOutputDecoder?
@@ -155,7 +157,7 @@ final class PiRPCClient {
         let proc = Process()
         let input = Pipe()
         let output = Pipe()
-        let error = Pipe()
+        let errorPipe = Pipe()
         // Report a closed peer as a throwing write error, not SIGPIPE.
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         proc.executableURL = PiPaths.piExecutable
@@ -163,13 +165,16 @@ final class PiRPCClient {
         proc.currentDirectoryURL = URL(fileURLWithPath: projectPath, isDirectory: true)
         proc.standardInput = input
         proc.standardOutput = output
-        proc.standardError = error
+        proc.standardError = errorPipe
         proc.environment = environment
 
         let decoder = RPCOutputDecoder()
         output.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let proc else { return }
+            guard !data.isEmpty, let proc else {
+                handle.readabilityHandler = nil
+                return
+            }
             decoder.append(data) { [weak self] decoded in
                 Task { @MainActor in
                     guard let self, self.isCurrentConnection(proc, generation: generation) else { return }
@@ -177,11 +182,13 @@ final class PiRPCClient {
                 }
             }
         }
-        error.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
+        errorPipe.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
             let data = handle.availableData
-            guard !data.isEmpty,
-                  let proc,
-                  let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            guard !data.isEmpty, let proc else {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !text.isEmpty else { return }
             Task { @MainActor in
                 guard let self, self.isCurrentConnection(proc, generation: generation) else { return }
@@ -196,6 +203,8 @@ final class PiRPCClient {
 
         process = proc
         stdin = input
+        stdoutPipe = output
+        stderrPipe = errorPipe
         outputDecoder = decoder
         writeQueue = DispatchQueue(label: "PiRPCClient.stdin.write.\(generation)")
 
@@ -216,9 +225,13 @@ final class PiRPCClient {
                 throw RPCError.notRunning
             }
         } catch {
+            output.fileHandleForReading.readabilityHandler = nil
+            errorPipe.fileHandleForReading.readabilityHandler = nil
             requestTermination(of: proc)
             if isCurrentConnection(proc, generation: generation) {
                 stdin = nil
+                stdoutPipe = nil
+                stderrPipe = nil
                 process = nil
                 outputDecoder = nil
                 failAll(error)
@@ -230,16 +243,23 @@ final class PiRPCClient {
 
     func stop() {
         connectionGeneration &+= 1
+        clearReadPipes()
         outputDecoder = nil
         let input = stdin
         stdin = nil
         let proc = process
         process = nil
         if let proc { requestTermination(of: proc) }
-        // Never wait for an in-flight pipe write on the main actor.
         writeQueue.async { try? input?.fileHandleForWriting.close() }
         failAll(RPCError.notRunning)
         onTermination?()
+    }
+
+    private func clearReadPipes() {
+        stdoutPipe?.fileHandleForReading.readabilityHandler = nil
+        stderrPipe?.fileHandleForReading.readabilityHandler = nil
+        stdoutPipe = nil
+        stderrPipe = nil
     }
 
     private func requestTermination(of process: Process) {
@@ -270,6 +290,7 @@ final class PiRPCClient {
         }
         guard isCurrentConnection(terminatedProcess, generation: generation) else { return }
         onLog?("pi exited with status \(terminatedProcess.terminationStatus)")
+        clearReadPipes()
         stdin = nil
         process = nil
         outputDecoder = nil

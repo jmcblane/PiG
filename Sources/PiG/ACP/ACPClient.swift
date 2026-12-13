@@ -80,6 +80,8 @@ final class ACPClient {
 
     private var process: Process?
     private var stdin: Pipe?
+    private var stdoutPipe: Pipe?
+    private var stderrPipe: Pipe?
     private var outputDecoder: ACPOutputDecoder?
     private var writeQueue = DispatchQueue(label: "ACPClient.stdin.write")
     private var pendingRequests: [String: PendingRequest] = [:]
@@ -116,7 +118,7 @@ final class ACPClient {
         let proc = Process()
         let input = Pipe()
         let output = Pipe()
-        let error = Pipe()
+        let errorPipe = Pipe()
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
 
         proc.executableURL = config.executableURL
@@ -124,13 +126,16 @@ final class ACPClient {
         proc.currentDirectoryURL = URL(fileURLWithPath: workingDirectory, isDirectory: true)
         proc.standardInput = input
         proc.standardOutput = output
-        proc.standardError = error
+        proc.standardError = errorPipe
         proc.environment = environment
 
         let decoder = ACPOutputDecoder()
         output.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let proc else { return }
+            guard !data.isEmpty, let proc else {
+                handle.readabilityHandler = nil
+                return
+            }
             decoder.append(data) { [weak self] decoded in
                 DispatchQueue.main.async {
                     guard let self, self.isCurrentConnection(proc, generation: generation) else { return }
@@ -138,11 +143,13 @@ final class ACPClient {
                 }
             }
         }
-        error.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
+        errorPipe.fileHandleForReading.readabilityHandler = { [weak self, weak proc] handle in
             let data = handle.availableData
-            guard !data.isEmpty,
-                  let proc,
-                  let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            guard !data.isEmpty, let proc else {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !text.isEmpty else { return }
             Task { @MainActor in
                 guard let self, self.isCurrentConnection(proc, generation: generation) else { return }
@@ -157,6 +164,8 @@ final class ACPClient {
 
         process = proc
         stdin = input
+        stdoutPipe = output
+        stderrPipe = errorPipe
         outputDecoder = decoder
         writeQueue = DispatchQueue(label: "ACPClient.stdin.write.\(generation)")
 
@@ -177,9 +186,13 @@ final class ACPClient {
                 throw ACPError.notRunning
             }
         } catch {
+            output.fileHandleForReading.readabilityHandler = nil
+            errorPipe.fileHandleForReading.readabilityHandler = nil
             requestTermination(of: proc)
             if isCurrentConnection(proc, generation: generation) {
                 stdin = nil
+                stdoutPipe = nil
+                stderrPipe = nil
                 process = nil
                 outputDecoder = nil
                 failAll(error)
@@ -191,6 +204,7 @@ final class ACPClient {
 
     func stop() {
         connectionGeneration &+= 1
+        clearReadPipes()
         outputDecoder = nil
         let input = stdin
         stdin = nil
@@ -199,6 +213,13 @@ final class ACPClient {
         if let proc { requestTermination(of: proc) }
         writeQueue.async { try? input?.fileHandleForWriting.close() }
         failAll(ACPError.notRunning)
+    }
+
+    private func clearReadPipes() {
+        stdoutPipe?.fileHandleForReading.readabilityHandler = nil
+        stderrPipe?.fileHandleForReading.readabilityHandler = nil
+        stdoutPipe = nil
+        stderrPipe = nil
     }
 
     func request(method: String, params: [String: Any] = [:], timeout: TimeInterval? = 30, beforeQueue: (() throws -> Void)? = nil, onQueued: (() -> Void)? = nil) async throws -> [String: Any] {
@@ -366,20 +387,24 @@ final class ACPClient {
         )
     }
 
+    private static let isoFractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let isoFormatter = ISO8601DateFormatter()
+
     func listSessions(cwd: String? = nil) async throws -> [ACPSessionSummary] {
         var params: [String: Any] = [:]
         if let cwd { params["cwd"] = cwd }
         let result = try await request(method: "session/list", params: params, timeout: 20)
         let list = result["sessions"] as? [[String: Any]] ?? []
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let fallbackFormatter = ISO8601DateFormatter()
         return list.compactMap { item -> ACPSessionSummary? in
             guard let sessionID = item["sessionId"] as? String else { return nil }
             let itemCWD = item["cwd"] as? String ?? cwd ?? ""
             let title = (item["title"] as? String)?.nonEmptyTrimmed ?? "Untitled"
             let updated = (item["updatedAt"] as? String).flatMap {
-                formatter.date(from: $0) ?? fallbackFormatter.date(from: $0)
+                Self.isoFractionalFormatter.date(from: $0) ?? Self.isoFormatter.date(from: $0)
             }
             return ACPSessionSummary(sessionID: sessionID, cwd: itemCWD, title: title, updatedAt: updated)
         }
@@ -522,6 +547,7 @@ final class ACPClient {
             terminationFallbackTasks.removeValue(forKey: key)?.cancel()
         }
         guard isCurrentConnection(terminated, generation: generation) else { return }
+        clearReadPipes()
         stdin = nil
         process = nil
         outputDecoder = nil

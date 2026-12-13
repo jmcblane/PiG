@@ -168,14 +168,49 @@ extension AppModel {
     }
 
     func startSessionUnloadPolling() {
-        sessionUnloadTask?.cancel()
+        updateSessionUnloadPolling()
+    }
+
+    func updateSessionUnloadPolling() {
+        guard sessionRuntimePolicy == .hybrid, hasActiveRuntimeProcesses else {
+            sessionUnloadTask?.cancel()
+            sessionUnloadTask = nil
+            return
+        }
+        guard sessionUnloadTask == nil else { return }
         sessionUnloadTask = Task { [weak self] in
+            defer { self?.sessionUnloadTask = nil }
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                guard let self, self.sessionRuntimePolicy == .hybrid, self.hasActiveRuntimeProcesses else { break }
+                let delay = self.nextSessionUnloadDelay()
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard !Task.isCancelled else { break }
-                self?.enforceSessionUnloadPolicy()
+                self.enforceSessionUnloadPolicy()
             }
         }
+    }
+
+    private var hasActiveRuntimeProcesses: Bool {
+        controllers.values.contains(where: \.isProcessActive)
+            || acpControllers.values.contains(where: \.isProcessActive)
+    }
+
+    private func nextSessionUnloadDelay() -> TimeInterval {
+        let now = Date()
+        var soonest: TimeInterval = idleUnloadInterval
+        for controller in unloadCandidates(includeSelected: false) {
+            let remaining = idleUnloadInterval - now.timeIntervalSince(controller.lastRuntimeUse)
+            soonest = min(soonest, max(60, remaining))
+        }
+        for controller in acpControllers.values where controller.isProcessActive
+            && !controller.isQuickChat
+            && !controller.hasLiveWork
+            && !acpUnreadChatIDs.contains(controller.id)
+            && controller.id != selectedACPChatID {
+            let remaining = idleUnloadInterval - now.timeIntervalSince(controller.lastRuntimeUse)
+            soonest = min(soonest, max(60, remaining))
+        }
+        return max(60, soonest)
     }
 
     private func enforceSessionUnloadPolicy() {
@@ -234,8 +269,7 @@ extension AppModel {
             refreshSessions()
         case .activityChanged:
             reconcileControllerActivity()
-            // Sidebar sections derive attention/loaded state from controller
-            // properties this model does not publish itself.
+            updateSessionUnloadPolling()
             objectWillChange.send()
         case .sessionsChanged:
             refreshSessions()

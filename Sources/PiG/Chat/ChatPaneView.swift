@@ -17,12 +17,23 @@ extension Notification.Name {
     static let pigTerminalSplitActiveChanged = Notification.Name("pigTerminalSplitActiveChanged")
 }
 
+@MainActor
+final class ChatDraftStore: ObservableObject {
+    private var entries: [String: LandingDraft] = [:]
+
+    func draft(for key: String) -> LandingDraft {
+        if let existing = entries[key] { return existing }
+        let created = LandingDraft()
+        entries[key] = created
+        return created
+    }
+}
+
 struct ChatPaneView: View {
     @Environment(\.appTheme) private var appTheme
     @EnvironmentObject private var model: AppModel
     let controller: SessionController?
-    @State private var drafts: [String: String] = [:]
-    @State private var imageDrafts: [String: [ImageAttachment]] = [:]
+    @StateObject private var draftStore = ChatDraftStore()
     @State private var terminalWorkspace = TerminalWorkspacePreference.restoredState
 
     private let splitHandleThickness: CGFloat = 3
@@ -45,8 +56,7 @@ struct ChatPaneView: View {
                         controller: controller,
                         selectedProjectPath: model.selectedProjectPath,
                         theme: model.selectedTheme,
-                        draft: draftBinding(forKey: draftKey),
-                        imageAttachments: imageDraftBinding(forKey: draftKey)
+                        draftState: draftStore.draft(for: draftKey)
                     )
                         .environment(\.chatFindEnabled, workspace.mode != .full)
                         .frame(width: chat.width, height: chat.height, alignment: .topLeading)
@@ -58,6 +68,7 @@ struct ChatPaneView: View {
                     TerminalWorkspaceView(
                         tabs: workspace.tabs,
                         activeTabID: workspace.activeTabID,
+                        isVisible: workspace.mode.terminalVisible,
                         selectTab: selectTerminalTab,
                         closeTab: closeTerminalTab,
                         newTab: { addTerminalTab(show: true) },
@@ -126,22 +137,6 @@ struct ChatPaneView: View {
         .onChange(of: terminalWorkspace.horizontalSplitFraction) { _, fraction in
             TerminalWorkspacePreference.save(horizontalSplitFraction: fraction)
         }
-    }
-
-    // Drafts are stored per session so a half-typed message never follows
-    // the user into a different session.
-    private func draftBinding(forKey key: String) -> Binding<String> {
-        Binding(
-            get: { drafts[key] ?? "" },
-            set: { drafts[key] = $0 }
-        )
-    }
-
-    private func imageDraftBinding(forKey key: String) -> Binding<[ImageAttachment]> {
-        Binding(
-            get: { imageDrafts[key] ?? [] },
-            set: { imageDrafts[key] = $0 }
-        )
     }
 
     private var currentTerminalWorkingDirectory: String? {

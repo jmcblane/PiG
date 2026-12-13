@@ -49,6 +49,11 @@ final class HermesSession {
         startMonitoring()
     }
 
+    func syncIfIdle() {
+        guard !stopped, cacheError == nil, journal.runID == nil, journal.pending == nil else { return }
+        startMonitoring()
+    }
+
     func send(_ text: String, model: String?) async {
         guard cacheError == nil else { onEvent?(.failed(cacheError!)); return }
         // Serialize with polling/admission instead of dropping a send while a GET is in flight.
@@ -183,6 +188,7 @@ final class HermesSession {
     private func startMonitoring() {
         guard monitor == nil, !stopped, cacheError == nil else { return }
         monitor = Task { [weak self] in
+            defer { self?.monitor = nil }
             var failures = 0
             while !Task.isCancelled {
                 guard let self, !self.stopped, self.cacheError == nil else { break }
@@ -194,18 +200,14 @@ final class HermesSession {
                     self.status = .idle
                     self.notice = blocked
                     self.publish()
-                    // Keep the unresolved input/key. There is no documented lookup-by-key API,
-                    // so neither elapsed time nor transcript similarity proves acceptance.
-                    try? await Task.sleep(for: .seconds(30))
-                    continue
+                    break
                 }
                 self.busy = true
+                let wasIdle = self.journal.runID == nil && self.journal.pending == nil
                 do {
                     if self.journal.pending != nil { try await self.admit() }
                     if let runID = self.journal.runID {
                         if let terminal = self.journal.terminalStatus {
-                            // Final transcript recovery must not depend on the run-status record
-                            // still being available after restart or a long disconnection.
                             try await self.finishRun(state: terminal)
                         } else {
                             self.startEvents(runID)
@@ -225,7 +227,10 @@ final class HermesSession {
                 }
                 self.busy = false
                 self.publish()
-                let seconds = failures > 0 ? min(30, 1 << min(failures, 5)) : (self.journal.runID == nil && self.journal.pending == nil ? 15 : 2)
+                if self.journal.runID == nil && self.journal.pending == nil {
+                    if wasIdle || failures == 0 { break }
+                }
+                let seconds = failures > 0 ? min(30, 1 << min(failures, 5)) : 2
                 try? await Task.sleep(for: .seconds(seconds))
             }
         }
@@ -558,6 +563,12 @@ final class HermesSession {
         next.messages = prefix + recovered
         next.historyKeys = keys
         try Task.checkCancellation()
+        let unchanged = !reply
+            && next.sessionID == journal.sessionID
+            && next.historyKeys == journal.historyKeys
+            && next.messages == journal.messages
+            && next.historyPrefix == journal.historyPrefix
+        guard !unchanged else { return newReply }
         try persist(next)
         onEvent?(.history(journal.messages, reply: newReply))
         return newReply
@@ -574,12 +585,17 @@ final class HermesSession {
         message.role == .assistant && message.stopReason != "toolUse" && !message.text.isEmpty
     }
 
+    private static let isoFormatter = ISO8601DateFormatter()
+    private static let isoFractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions.insert(.withFractionalSeconds)
+        return formatter
+    }()
+
     private static func timestamp(_ value: Any?) -> Date? {
         if let string = value as? String {
-            let formatter = ISO8601DateFormatter()
-            if let date = formatter.date(from: string) { return date }
-            formatter.formatOptions.insert(.withFractionalSeconds)
-            return formatter.date(from: string)
+            if let date = isoFormatter.date(from: string) { return date }
+            return isoFractionalFormatter.date(from: string)
         }
         if let seconds = value as? Double { return Date(timeIntervalSince1970: seconds > 10_000_000_000 ? seconds / 1000 : seconds) }
         return nil

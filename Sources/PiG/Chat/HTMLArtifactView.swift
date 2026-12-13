@@ -65,7 +65,8 @@ struct HTMLArtifact: Identifiable, Hashable {
     }
 
     static func references(in markdown: String) -> Set<String> {
-        Set(MarkdownRenderSegment.segments(from: MarkdownBlockParser.parse(markdown)).compactMap {
+        guard markdown.contains("[[pig-ui:") else { return [] }
+        return Set(MarkdownRenderSegment.segments(from: MarkdownBlockParser.parse(markdown)).compactMap {
             if case .htmlWidget(let reference) = $0 { return reference }
             return nil
         })
@@ -215,6 +216,8 @@ struct HTMLArtifactWebView: NSViewRepresentable {
         Self.makeWebView(coordinator: context.coordinator)
     }
 
+    @MainActor private static var cachedOfflineRuleList: WKContentRuleList?
+
     static func makeWebView(coordinator: Coordinator) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -227,11 +230,18 @@ struct HTMLArtifactWebView: NSViewRepresentable {
         webView.navigationDelegate = coordinator
         webView.uiDelegate = coordinator
 
-        // Never load generated markup until offline content rules are installed.
+        if let cached = cachedOfflineRuleList {
+            webView.configuration.userContentController.add(cached)
+            coordinator.isReady = true
+            coordinator.loadIfNeeded(in: webView)
+            return webView
+        }
+
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "PiG.HTMLArtifact.Offline.v1", encodedContentRuleList: HTMLWidgetDocument.contentRules
         ) { [weak webView, weak coordinator] list, error in
             DispatchQueue.main.async {
+                if let list { cachedOfflineRuleList = list }
                 guard let webView, let coordinator, !coordinator.isDismantled else { return }
                 guard let list else {
                     coordinator.onError?("Controls blocked: \(error?.localizedDescription ?? "could not configure offline content rules").")

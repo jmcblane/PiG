@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import QuartzCore
 import UniformTypeIdentifiers
 
 /// Open chats as a list on the left: icon, title, place, and status. Swipe or Delete
@@ -324,23 +325,105 @@ private struct InboxDot: View {
     }
 }
 
-/// Three pulsing dots while a chat works.
 private struct InboxWorkingDots: View {
     @Environment(\.appTheme) private var appTheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var occlusion = AppOcclusion.shared
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.08, paused: reduceMotion || !occlusion.isVisible)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2) {
-                ForEach(0..<3, id: \.self) { index in
-                    Circle()
-                        .fill(appTheme.secondaryText)
-                        .frame(width: 3, height: 3)
-                        .opacity(reduceMotion ? 0.8 : 0.25 + 0.75 * max(0, sin(t * 4 - Double(index) * 0.9)))
-                }
+        InboxWorkingDotsLayerView(
+            color: appTheme.palette.secondaryText.nsColor,
+            animating: !reduceMotion && occlusion.isVisible
+        )
+        .frame(width: 13, height: 3)
+        .fixedSize()
+    }
+}
+
+private struct InboxWorkingDotsLayerView: NSViewRepresentable {
+    let color: NSColor
+    let animating: Bool
+
+    func makeNSView(context: Context) -> InboxWorkingDotsNSView {
+        let view = InboxWorkingDotsNSView()
+        view.configure(color: color, animating: animating)
+        return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: InboxWorkingDotsNSView, context: Context) -> CGSize? {
+        CGSize(width: 13, height: 3)
+    }
+
+    func updateNSView(_ nsView: InboxWorkingDotsNSView, context: Context) {
+        nsView.configure(color: color, animating: animating)
+    }
+}
+
+private final class InboxWorkingDotsNSView: NSView {
+    private var dots: [CALayer] = []
+    private var currentColor: NSColor?
+    private var isAnimating = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        for index in 0..<3 {
+            let dot = CALayer()
+            dot.bounds = CGRect(x: 0, y: 0, width: 3, height: 3)
+            dot.cornerRadius = 1.5
+            dot.position = CGPoint(x: CGFloat(index) * 5 + 1.5, y: 1.5)
+            layer?.addSublayer(dot)
+            dots.append(dot)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncAnimations()
+    }
+
+    func configure(color: NSColor, animating: Bool) {
+        if currentColor != color {
+            currentColor = color
+            let cgColor = color.cgColor
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for dot in dots { dot.backgroundColor = cgColor }
+            CATransaction.commit()
+        }
+        if isAnimating != animating {
+            isAnimating = animating
+            syncAnimations()
+        }
+    }
+
+    private func syncAnimations() {
+        guard isAnimating, window != nil else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for dot in dots {
+                dot.removeAnimation(forKey: "inboxDotPulse")
+                dot.opacity = 0.8
             }
+            CATransaction.commit()
+            return
+        }
+
+        let cycle: CFTimeInterval = .pi / 2
+        let anim = CAKeyframeAnimation(keyPath: "opacity")
+        anim.values = [0.25, 0.78, 1.0, 0.78, 0.25, 0.25]
+        anim.keyTimes = [0.0, 0.125, 0.25, 0.375, 0.5, 1.0]
+        anim.duration = cycle
+        anim.repeatCount = .infinity
+        anim.isRemovedOnCompletion = false
+
+        let now = CACurrentMediaTime()
+        for (index, dot) in dots.enumerated() {
+            let copy = anim.copy() as! CAKeyframeAnimation
+            copy.beginTime = now - cycle + Double(index) * 0.225
+            dot.add(copy, forKey: "inboxDotPulse")
         }
     }
 }

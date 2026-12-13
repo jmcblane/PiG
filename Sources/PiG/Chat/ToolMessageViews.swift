@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import ImageIO
+import QuartzCore
 
 enum ToolActivityState: Hashable {
     case new
@@ -18,13 +19,8 @@ struct ToolActivityIndicator: View {
     var body: some View {
         ZStack {
             if state == .working && !reduceMotion {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !occlusion.isVisible)) { context in
-                    let phase = context.date.timeIntervalSinceReferenceDate
-                        .truncatingRemainder(dividingBy: 1.2) / 1.2
-                    Circle()
-                        .stroke(color.opacity(0.72 * (1 - phase)), lineWidth: 1.2)
-                        .scaleEffect(0.72 + phase * 0.95)
-                }
+                ToolWorkingRingLayerView(color: workingRingNSColor, animating: occlusion.isVisible)
+                    .frame(width: 14, height: 14)
             }
 
             switch state {
@@ -58,6 +54,12 @@ struct ToolActivityIndicator: View {
         case .done: return appTheme.good
         case .error: return appTheme.danger
         }
+    }
+
+    private var workingRingNSColor: NSColor {
+        appTheme.choice == .monokaiProSpectrum
+            ? ThemeRGB(hex: 0xfce566).nsColor
+            : appTheme.palette.accent.nsColor
     }
 
     private var accessibilityLabel: String {
@@ -408,16 +410,20 @@ struct BackgroundJobResultView: View {
     }
 }
 
-/// Elapsed time of a running background job, or the run time of a finished one.
 private struct BackgroundJobTime: View {
     @Environment(\.appTheme) private var appTheme
+    @ObservedObject private var occlusion = AppOcclusion.shared
     let job: BackgroundJobInfo
     let isRunning: Bool
 
     var body: some View {
         if isRunning, let start = job.startedAt {
-            TimelineView(.periodic(from: start, by: 1)) { context in
-                label(context.date.timeIntervalSince(start))
+            if occlusion.isVisible {
+                TimelineView(.periodic(from: start, by: 1)) { context in
+                    label(context.date.timeIntervalSince(start))
+                }
+            } else {
+                label(Date().timeIntervalSince(start))
             }
         } else if let duration = job.duration {
             label(duration)
@@ -607,16 +613,38 @@ struct ToolRow: View {
 
     @ViewBuilder
     private func pulsingTitle(_ title: ToolRowTitle) -> some View {
-        if tool.status == .running && !reduceMotion {
-            TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !occlusion.isVisible)) { context in
-                let phase = context.date.timeIntervalSinceReferenceDate
-                    .truncatingRemainder(dividingBy: 1.6) / 1.6
-                let opacity = 0.72 + 0.28 * (0.5 + 0.5 * sin(phase * 2 * .pi))
-                titleText(title).opacity(opacity)
-            }
+        if tool.status == .running && !reduceMotion && occlusion.isVisible {
+            PulsingToolTitleLayerView(
+                verb: title.verb,
+                subject: title.subject,
+                verbColor: titleNSColor,
+                subjectColor: runningSubjectNSColor,
+                verbFont: AppFonts.nsUI(12.5, weight: .medium),
+                subjectFont: AppFonts.nsCode(12),
+                truncateMiddle: subjectIsPath
+            )
         } else {
             titleText(title)
         }
+    }
+
+    private var titleNSColor: NSColor {
+        switch tool.status {
+        case .pending: return appTheme.palette.muted.nsColor
+        case .running:
+            return appTheme.choice == .monokaiProSpectrum
+                ? ThemeRGB(hex: 0xfce566).nsColor
+                : appTheme.palette.accent.nsColor
+        case .succeeded: return appTheme.palette.text.nsColor
+        case .failed: return appTheme.palette.danger.nsColor
+        }
+    }
+
+    private var runningSubjectNSColor: NSColor {
+        let base = appTheme.choice == .monokaiProSpectrum
+            ? ThemeRGB(hex: 0xfce566).nsColor
+            : appTheme.palette.accent.nsColor
+        return base.withAlphaComponent(0.8)
     }
 
     private func titleText(_ title: ToolRowTitle) -> some View {
@@ -915,5 +943,224 @@ struct DetailSection: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .padding(9)
+    }
+}
+
+private struct PulsingToolTitleLayerView: NSViewRepresentable {
+    let verb: String
+    let subject: String
+    let verbColor: NSColor
+    let subjectColor: NSColor
+    let verbFont: NSFont
+    let subjectFont: NSFont
+    let truncateMiddle: Bool
+
+    func makeNSView(context: Context) -> PulsingToolTitleNSView {
+        let view = PulsingToolTitleNSView()
+        view.configure(
+            verb: verb,
+            subject: subject,
+            verbColor: verbColor,
+            subjectColor: subjectColor,
+            verbFont: verbFont,
+            subjectFont: subjectFont,
+            truncateMiddle: truncateMiddle
+        )
+        return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PulsingToolTitleNSView, context: Context) -> CGSize? {
+        nsView.measure(proposedWidth: proposal.width)
+    }
+
+    func updateNSView(_ nsView: PulsingToolTitleNSView, context: Context) {
+        nsView.configure(
+            verb: verb,
+            subject: subject,
+            verbColor: verbColor,
+            subjectColor: subjectColor,
+            verbFont: verbFont,
+            subjectFont: subjectFont,
+            truncateMiddle: truncateMiddle
+        )
+    }
+}
+
+private final class PulsingToolTitleNSView: NSView {
+    private let verbField = NSTextField(labelWithString: "")
+    private let subjectField = NSTextField(labelWithString: "")
+    private let spacing: CGFloat = 6
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        for field in [verbField, subjectField] {
+            field.isBordered = false
+            field.drawsBackground = false
+            field.isEditable = false
+            field.isSelectable = false
+            field.maximumNumberOfLines = 1
+            field.cell?.wraps = false
+            field.cell?.isScrollable = false
+            addSubview(field)
+        }
+        verbField.lineBreakMode = .byTruncatingTail
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncAnimation()
+    }
+
+    func configure(
+        verb: String,
+        subject: String,
+        verbColor: NSColor,
+        subjectColor: NSColor,
+        verbFont: NSFont,
+        subjectFont: NSFont,
+        truncateMiddle: Bool
+    ) {
+        var changed = false
+        if verbField.stringValue != verb { verbField.stringValue = verb; changed = true }
+        if verbField.textColor != verbColor { verbField.textColor = verbColor }
+        if verbField.font != verbFont { verbField.font = verbFont; changed = true }
+        if subjectField.stringValue != subject { subjectField.stringValue = subject; changed = true }
+        if subjectField.textColor != subjectColor { subjectField.textColor = subjectColor }
+        if subjectField.font != subjectFont { subjectField.font = subjectFont; changed = true }
+        let mode: NSLineBreakMode = truncateMiddle ? .byTruncatingMiddle : .byTruncatingTail
+        if subjectField.lineBreakMode != mode { subjectField.lineBreakMode = mode }
+        subjectField.isHidden = subject.isEmpty
+        if changed { needsLayout = true }
+    }
+
+    func measure(proposedWidth: CGFloat?) -> CGSize {
+        let verbSize = verbField.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        if subjectField.isHidden {
+            let width = proposedWidth.map { min(verbSize.width, $0) } ?? verbSize.width
+            return CGSize(width: ceil(width), height: ceil(verbSize.height))
+        }
+        let subjectSize = subjectField.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
+        let total = verbSize.width + spacing + subjectSize.width
+        let width = proposedWidth.map { min(total, $0) } ?? total
+        return CGSize(width: ceil(width), height: ceil(max(verbSize.height, subjectSize.height)))
+    }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        let verbSize = verbField.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: h))
+        let verbW = min(ceil(verbSize.width), bounds.width)
+        let verbH = ceil(verbSize.height)
+        verbField.frame = NSRect(x: 0, y: floor((h - verbH) / 2), width: verbW, height: verbH)
+        guard !subjectField.isHidden else { return }
+        let subjectX = verbW + spacing
+        let subjectW = max(0, bounds.width - subjectX)
+        let subjectSize = subjectField.sizeThatFits(NSSize(width: subjectW, height: h))
+        let subjectH = ceil(subjectSize.height)
+        subjectField.frame = NSRect(x: subjectX, y: floor((h - subjectH) / 2), width: subjectW, height: subjectH)
+    }
+
+    private func syncAnimation() {
+        guard window != nil else {
+            layer?.removeAnimation(forKey: "titlePulse")
+            return
+        }
+        guard layer?.animation(forKey: "titlePulse") == nil else { return }
+        let anim = CABasicAnimation(keyPath: "opacity")
+        anim.fromValue = 1.0
+        anim.toValue = 0.72
+        anim.duration = 0.8
+        anim.autoreverses = true
+        anim.repeatCount = .infinity
+        anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        anim.isRemovedOnCompletion = false
+        layer?.add(anim, forKey: "titlePulse")
+    }
+}
+
+private struct ToolWorkingRingLayerView: NSViewRepresentable {
+    let color: NSColor
+    let animating: Bool
+
+    func makeNSView(context: Context) -> ToolWorkingRingNSView {
+        let view = ToolWorkingRingNSView()
+        view.configure(color: color, animating: animating)
+        return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ToolWorkingRingNSView, context: Context) -> CGSize? {
+        CGSize(width: 14, height: 14)
+    }
+
+    func updateNSView(_ nsView: ToolWorkingRingNSView, context: Context) {
+        nsView.configure(color: color, animating: animating)
+    }
+}
+
+private final class ToolWorkingRingNSView: NSView {
+    private let ringLayer = CAShapeLayer()
+    private var currentColor: NSColor?
+    private var isAnimating = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        ringLayer.fillColor = nil
+        ringLayer.lineWidth = 1.2
+        ringLayer.bounds = CGRect(x: 0, y: 0, width: 14, height: 14)
+        ringLayer.position = CGPoint(x: 7, y: 7)
+        ringLayer.path = CGPath(ellipseIn: CGRect(x: 0.6, y: 0.6, width: 12.8, height: 12.8), transform: nil)
+        layer?.addSublayer(ringLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        syncAnimation()
+    }
+
+    func configure(color: NSColor, animating: Bool) {
+        if currentColor != color {
+            currentColor = color
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ringLayer.strokeColor = color.cgColor
+            CATransaction.commit()
+        }
+        if isAnimating != animating {
+            isAnimating = animating
+            syncAnimation()
+        }
+    }
+
+    private func syncAnimation() {
+        guard isAnimating, window != nil else {
+            ringLayer.removeAnimation(forKey: "workingRing")
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ringLayer.opacity = 0
+            CATransaction.commit()
+            return
+        }
+
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 0.72
+        scale.toValue = 1.67
+
+        let opacity = CABasicAnimation(keyPath: "opacity")
+        opacity.fromValue = 0.72
+        opacity.toValue = 0.0
+
+        let group = CAAnimationGroup()
+        group.animations = [scale, opacity]
+        group.duration = 1.2
+        group.repeatCount = .infinity
+        group.isRemovedOnCompletion = false
+        ringLayer.add(group, forKey: "workingRing")
     }
 }

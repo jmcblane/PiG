@@ -393,12 +393,14 @@ extension AppModel {
                 acpChats[index].pendingSelections = controller.pendingSelections
                 persistACPChats()
             }
+            if selectedACPChatID == controller.id { startUsageLimitPolling() }
             objectWillChange.send()
 
         case .activityChanged:
             if let index = acpChats.firstIndex(where: { $0.id == controller.id }) {
                 acpChats[index].lastActivity = Date()
             }
+            updateSessionUnloadPolling()
             objectWillChange.send()
 
         case .replyFinished:

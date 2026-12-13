@@ -46,8 +46,17 @@ final class AppModel: ObservableObject {
     @Published var sessionPendingRename: SessionRenameRequest?
     /// Themed in-window dialog, drawn by RootView above everything else.
     @Published var dialog: GlowDialogRequest?
-    @Published var controllers: [String: SessionController] = [:]
-    @Published var selectedControllerID: String?
+    @Published var controllers: [String: SessionController] = [:] {
+        didSet { updateSessionUnloadPolling() }
+    }
+    @Published var selectedControllerID: String? {
+        didSet {
+            if selectedControllerID != oldValue {
+                startUsageLimitPolling()
+                updateSessionUnloadPolling()
+            }
+        }
+    }
     @Published var finishedUnseenControllerIDs: Set<String> = []
     @Published var sessionInboxIDs: [String] = SessionInboxStore.ids {
         didSet { SessionInboxStore.save(sessionInboxIDs) }
@@ -74,9 +83,18 @@ final class AppModel: ObservableObject {
     @Published var antigravityAgentVersion: String?
     @Published var antigravityAuthRequired = false
     @Published var isDiscoveringAntigravityModels = false
-    @Published var acpControllers: [String: ACPChatController] = [:]
+    @Published var acpControllers: [String: ACPChatController] = [:] {
+        didSet { updateSessionUnloadPolling() }
+    }
     @Published var acpChats: [ACPChatRecord] = ACPChatStore.load()
-    @Published var selectedACPChatID: String?
+    @Published var selectedACPChatID: String? {
+        didSet {
+            if selectedACPChatID != oldValue {
+                startUsageLimitPolling()
+                updateSessionUnloadPolling()
+            }
+        }
+    }
     @Published var acpUnreadChatIDs: Set<String> = []
     @Published var acpSessionsByProject: [String: [ACPSessionSummary]] = [:]
     @Published var landingACPModeID: String = ACPDefaultModePreference.modeID {
@@ -123,7 +141,10 @@ final class AppModel: ObservableObject {
         didSet { AppThemeChoice.stored = selectedTheme }
     }
     @Published var sessionRuntimePolicy: SessionRuntimePolicy = SessionRuntimePolicy.stored {
-        didSet { SessionRuntimePolicy.stored = sessionRuntimePolicy }
+        didSet {
+            SessionRuntimePolicy.stored = sessionRuntimePolicy
+            updateSessionUnloadPolling()
+        }
     }
     @Published var notificationsEnabled: Bool = NotificationPreference.enabled {
         didSet { NotificationPreference.enabled = notificationsEnabled }

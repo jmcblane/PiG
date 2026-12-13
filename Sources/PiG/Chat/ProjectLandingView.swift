@@ -8,8 +8,7 @@ struct ChatTabContent: View {
     let controller: SessionController?
     let selectedProjectPath: String?
     let theme: AppThemeChoice
-    @Binding var draft: String
-    @Binding var imageAttachments: [ImageAttachment]
+    let draftState: LandingDraft
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,18 +18,14 @@ struct ChatTabContent: View {
                 ChatScrollView(controller: acp, theme: theme)
                     .id(acp.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                ACPComposerView(
-                    controller: acp,
-                    draft: Binding(get: { acp.draft }, set: { acp.draft = $0 }),
-                    imageAttachments: Binding(get: { acp.draftImages }, set: { acp.draftImages = $0 })
-                )
-                .id(acp.id)
+                ACPComposerHost(controller: acp, draftState: acp.draftState)
+                    .id(acp.id)
             } else if let chatID = model.selectedHermesChatID {
                 if let hermes = model.selectedHermesController {
                     ChatScrollView(controller: hermes, theme: theme)
                         .id(hermes.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    HermesComposerView(controller: hermes, draft: $draft)
+                    HermesComposerHost(controller: hermes, draftState: draftState)
                         .id(hermes.id)
                 } else {
                     VStack(spacing: 12) {
@@ -77,7 +72,7 @@ struct ChatTabContent: View {
             }
         }
         .frame(maxWidth: 800)
-        ComposerView(controller: controller, draft: $draft, imageAttachments: $imageAttachments)
+        SessionComposerHost(controller: controller, draftState: draftState)
         ExtensionWidgetsView(widgets: widgets(for: controller, placement: .belowEditor))
             .padding(.top, -10)
     }
@@ -89,12 +84,37 @@ struct ChatTabContent: View {
     }
 }
 
-/// New-chat landing: a prompt in the empty space, recent chats for the destination above
-/// the composer, and a destination chip in the composer toolbar.
+private struct SessionComposerHost: View {
+    let controller: SessionController
+    @ObservedObject var draftState: LandingDraft
+
+    var body: some View {
+        ComposerView(controller: controller, draft: $draftState.text, imageAttachments: $draftState.images)
+    }
+}
+
+private struct ACPComposerHost: View {
+    let controller: ACPChatController
+    @ObservedObject var draftState: LandingDraft
+
+    var body: some View {
+        ACPComposerView(controller: controller, draft: $draftState.text, imageAttachments: $draftState.images)
+    }
+}
+
+private struct HermesComposerHost: View {
+    let controller: HermesChatController
+    @ObservedObject var draftState: LandingDraft
+
+    var body: some View {
+        HermesComposerView(controller: controller, draft: $draftState.text)
+    }
+}
+
 private struct NewChatHomeView: View {
     @Environment(\.appTheme) private var appTheme
     @EnvironmentObject private var model: AppModel
-    @ObservedObject var landingDraft: LandingDraft
+    let landingDraft: LandingDraft
 
     @State private var showsMoreRecent = false
 
@@ -236,9 +256,9 @@ private struct NewChatHomeView: View {
     @ViewBuilder private var composerSection: some View {
         if let agent = model.selectedAgent, agent.backend == .hermes {
             if let controller = model.hermesLandingDraftController {
-                HermesComposerView(
+                NewChatHermesComposerHost(
                     controller: controller,
-                    draft: $landingDraft.text,
+                    landingDraft: landingDraft,
                     beforeSubmit: { model.activateHermesLandingDraft(controller) },
                     toolbarLeading: destinationPicker
                 )
@@ -249,12 +269,10 @@ private struct NewChatHomeView: View {
                     .padding(.vertical, 28)
             }
         } else if let controller = model.landingDraftController {
-            ComposerView(
+            NewChatSessionComposerHost(
                 controller: controller,
-                draft: $landingDraft.text,
-                imageAttachments: $landingDraft.images,
+                landingDraft: landingDraft,
                 beforeSubmit: { model.activateLandingDraft(controller) },
-                focusOnAppear: true,
                 showsLandingResources: isQuickChatSelected || activeProjectPath != nil,
                 toolbarLeading: destinationPicker
             )
@@ -263,6 +281,42 @@ private struct NewChatHomeView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
         }
+    }
+}
+
+private struct NewChatHermesComposerHost: View {
+    let controller: HermesChatController
+    @ObservedObject var landingDraft: LandingDraft
+    let beforeSubmit: () -> Void
+    let toolbarLeading: AnyView
+
+    var body: some View {
+        HermesComposerView(
+            controller: controller,
+            draft: $landingDraft.text,
+            beforeSubmit: beforeSubmit,
+            toolbarLeading: toolbarLeading
+        )
+    }
+}
+
+private struct NewChatSessionComposerHost: View {
+    let controller: SessionController
+    @ObservedObject var landingDraft: LandingDraft
+    let beforeSubmit: () -> Void
+    let showsLandingResources: Bool
+    let toolbarLeading: AnyView
+
+    var body: some View {
+        ComposerView(
+            controller: controller,
+            draft: $landingDraft.text,
+            imageAttachments: $landingDraft.images,
+            beforeSubmit: beforeSubmit,
+            focusOnAppear: true,
+            showsLandingResources: showsLandingResources,
+            toolbarLeading: toolbarLeading
+        )
     }
 }
 

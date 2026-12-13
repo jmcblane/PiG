@@ -761,6 +761,8 @@ final class AppendedTextFade {
     private var timer: Timer?
 
     func start(in view: NSTextView, range: NSRange) {
+        guard AppOcclusion.shared.isVisible,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         self.view = view
         fades.append(Fade(range: range, startedAt: Date()))
         apply(alpha: 0, to: range)

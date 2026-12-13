@@ -44,13 +44,18 @@ enum TextSizePreference {
     static let steps: [CGFloat] = [0.85, 0.92, 1, 1.08, 1.16, 1.25, 1.35, 1.5]
     static let actualSizeStep = 2
     private static let key = "PiG.view.textSizeStep"
+    private static var cachedStep = min(max(UserDefaults.standard.integer(forKey: key, default: actualSizeStep), 0), steps.count - 1)
 
     static var step: Int {
-        get { min(max(UserDefaults.standard.integer(forKey: key, default: actualSizeStep), 0), steps.count - 1) }
-        set { UserDefaults.standard.set(min(max(newValue, 0), steps.count - 1), forKey: key) }
+        get { cachedStep }
+        set {
+            let clamped = min(max(newValue, 0), steps.count - 1)
+            cachedStep = clamped
+            UserDefaults.standard.set(clamped, forKey: key)
+        }
     }
 
-    static var scale: CGFloat { steps[step] }
+    static var scale: CGFloat { steps[cachedStep] }
 }
 
 enum NotificationPreference {
