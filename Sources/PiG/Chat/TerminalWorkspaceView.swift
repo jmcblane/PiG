@@ -274,12 +274,9 @@ private struct TerminalTabStrip: View {
         .frame(height: 32)
         .padding(.horizontal, 8)
         .background {
-            // Flat bar with the theme's glow faintly tinting it, like GlowPanelFill.
             ZStack {
                 appTheme.background
-                if let glow = appTheme.choice.glow {
-                    LinearGradient(colors: [glow.top.color.opacity(0.05), .clear], startPoint: .top, endPoint: .bottom)
-                }
+                LinearGradient(colors: [appTheme.choice.glow.top.color.opacity(0.05), .clear], startPoint: .top, endPoint: .bottom)
             }
         }
         .overlay(alignment: .bottom) {
@@ -341,7 +338,7 @@ private struct TerminalTabItem: View {
                     .fill(appTheme.brass)
                     .frame(height: 2)
                     .padding(.horizontal, 8)
-                    .shadow(color: appTheme.choice.glow == nil ? .clear : appTheme.brass.opacity(0.7), radius: 5)
+                    .shadow(color: appTheme.brass.opacity(0.7), radius: 5)
             }
         }
         .onHover { hovering = $0 }

@@ -1,62 +1,32 @@
 import SwiftUI
 
 extension Color {
-    /// "#rrggbb" from a `Look` palette.
-    init(lookHex hex: String) {
-        let c = RGBA(hex)
-        self.init(.sRGB, red: Double(c.r) / 255, green: Double(c.g) / 255, blue: Double(c.b) / 255, opacity: 1)
+    init(hexString hex: String) {
+        let cleaned = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
+        let value = UInt32(cleaned, radix: 16) ?? 0x78a9ff
+        self.init(
+            .sRGB,
+            red: Double((value >> 16) & 0xff) / 255,
+            green: Double((value >> 8) & 0xff) / 255,
+            blue: Double(value & 0xff) / 255,
+            opacity: 1
+        )
     }
 }
 
-@MainActor
-private enum AgentPortraitCache {
-    private static var heads: [Look: CGImage] = [:]
-
-    /// Head-and-shoulders crop of the front pose.
-    static func head(_ look: Look) -> CGImage {
-        if let img = heads[look] { return img }
-        let body = PixelPeople.image(look)
-        let img = body.cropping(to: CGRect(x: 4, y: 1, width: 24, height: 24)) ?? body
-        heads[look] = img
-        return img
-    }
-}
-
-/// Pixel-art head with no tile behind it. Sized for sidebar rows (~26pt) and the
-/// title bar (~18pt).
 struct AgentAvatar: View {
-    let look: Look
+    let icon: AgentIcon
     var size: CGFloat = 26
 
     var body: some View {
-        Image(decorative: AgentPortraitCache.head(look), scale: 1)
-            .interpolation(.none)
-            .resizable()
+        let tint = Color(hexString: icon.color)
+        let shape = RoundedRectangle(cornerRadius: max(4, size * 0.25), style: .continuous)
+        Image(systemName: icon.symbol)
+            .font(.system(size: size * 0.52, weight: .semibold))
+            .foregroundStyle(tint)
             .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-}
-
-/// Full-body pixel person for the agent editor.
-struct AgentPortrait: View {
-    @Environment(\.appTheme) private var appTheme
-    let look: Look
-    var scale: CGFloat = 3
-
-    var body: some View {
-        Image(decorative: PixelPeople.image(look), scale: 1)
-            .interpolation(.none)
-            .resizable()
-            .frame(width: CGFloat(PixelPeople.width) * scale, height: CGFloat(PixelPeople.height) * scale)
-            .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(lookHex: look.shirt).opacity(0.14))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(appTheme.line, lineWidth: 1)
-            )
+            .background(shape.fill(tint.opacity(0.18)))
+            .overlay(shape.strokeBorder(tint.opacity(0.45), lineWidth: 1))
             .accessibilityHidden(true)
     }
 }

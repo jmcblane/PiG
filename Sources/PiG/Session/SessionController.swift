@@ -25,8 +25,6 @@ final class SessionController: ObservableObject, Identifiable {
         case showSessionTree
         case showPiUpdates(cwd: String, projectName: String, action: PiUpdateAction?)
         case showPiChangelog
-        case unloadOthers(String)
-        case unloadAllIdle
         case extensionUIChanged
         case log(String)
     }
@@ -195,7 +193,7 @@ final class SessionController: ObservableObject, Identifiable {
         self.createdAsNewSession = sessionPath == nil && messages.isEmpty
         if self.createdAsNewSession {
             self.selectedModelID = agentConfiguration?()?.modelID ?? DefaultModelSchedule.effectiveModelID() ?? ""
-            self.thinkingLevel = agentConfiguration?()?.thinking ?? GlobalThinkingSelection.level
+            self.thinkingLevel = agentConfiguration?()?.thinking ?? DefaultModelSchedule.effectiveThinkingLevel()
         }
         Task { [weak self] in await self?.loadConfiguredModels() }
     }
@@ -228,8 +226,8 @@ final class SessionController: ObservableObject, Identifiable {
     }
 
     static let builtinNotices: [String: String] = [
-        "settings": "Settings available in the GUI: model picker, thinking picker, runtime policy, context meter. Other pi settings remain available in the terminal TUI via `/settings`.",
-        "hotkeys": "**GUI Hotkeys**\n\n| Key | Action |\n|---|---|\n| `Return` | Send |\n| `Shift+Return` | New line |\n| `Tab` | Complete `/slash-command` or `@filename` |\n| `Shift+Tab` | Cycle pinned models |\n| `Cmd+1`–`Cmd+5` | Select quick models configured in Settings |\n| `/` | Slash command suggestions |\n| `!cmd` | Bash into context |\n| `!!cmd` | Hidden bash |",
+        "settings": "Settings available in the GUI: model picker, thinking picker, context meter. Other pi settings remain available in the terminal TUI via `/settings`.",
+        "hotkeys": "**GUI Hotkeys**\n\n| Key | Action |\n|---|---|\n| `Return` | Send |\n| `Shift+Return` | New line |\n| `Tab` | Complete `/slash-command` or `@filename` |\n| `Shift+Tab` | Cycle pinned models |\n| `Cmd+1`–`Cmd+9` | Select top 9 favorite models |\n| `/` | Slash command suggestions |\n| `!cmd` | Bash into context |\n| `!!cmd` | Hidden bash |",
         "resume": "Press ⇧⌘F to find and resume chats. The GUI keeps open chats in the sidebar instead of opening pi's TUI `/resume` picker.",
         "scoped-models": "Scoped model selection is TUI-only. Use `/model <name>` or the toolbar model picker in PiG.",
         "trust": "PiG automatically trusts projects explicitly added or created here. Projects discovered from chat history are not bulk-trusted.",

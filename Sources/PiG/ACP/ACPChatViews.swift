@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 /// Full-featured composer for Antigravity ACP chats, matching PiG's `ComposerView` chrome.
 struct ACPComposerView: View {
@@ -19,12 +20,9 @@ struct ACPComposerView: View {
     @State private var focusRequest = 0
     @State private var cursorEndRequest = 0
 
-    private let shellRadius: CGFloat = 18
-
     var body: some View {
         let slash = displayedSlashSuggestions
         let files = displayedFileSuggestions
-        let accentFocus = model.composerFocusAccent && isFocused
 
         VStack(spacing: 8) {
             if controller.authRequired {
@@ -105,14 +103,7 @@ struct ACPComposerView: View {
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .bottomLeading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: shellRadius, style: .continuous).fill(appTheme.panel.opacity(0.96)))
-            .overlay(
-                RoundedRectangle(cornerRadius: shellRadius, style: .continuous)
-                    .stroke(accentFocus ? appTheme.brass.opacity(0.55) : appTheme.line, lineWidth: 1)
-            )
-            .shadow(color: accentFocus ? appTheme.brass.opacity(0.12) : .clear, radius: accentFocus ? 8 : 0, y: 0)
-            .shadow(color: .black.opacity(appTheme.choice.isLight ? 0.08 : 0.3), radius: 18, y: 10)
+            .composerShell(focused: isFocused)
 
             ACPComposerToolbar(controller: controller)
                 .padding(.top, -2)
@@ -251,8 +242,12 @@ struct ACPComposerToolbar: View {
     var body: some View {
         HStack(alignment: .center, spacing: 6) {
             ACPModelPickerMenu(controller: controller)
-                .help("Model (⌘1–⌘5)")
-            ACPThinkingDial(controller: controller)
+                .help("Model (⌘1–⌘9)")
+            ThinkingDial(
+                levels: controller.availableThinkingLevels,
+                selected: controller.thinkingLevel,
+                onSelect: { level in Task { await controller.setThinkingLevel(level) } }
+            )
             ACPModePicker(
                 modes: controller.modes,
                 selectedModeID: controller.currentModeID,
@@ -263,7 +258,7 @@ struct ACPComposerToolbar: View {
             Spacer(minLength: 8)
             ACPContextUsageBadge(used: controller.contextUsed, window: controller.contextWindow, percent: controller.contextPercent)
             if let usageProvider {
-                ACPStoredUsageLimitIndicator(store: model.usageLimitStore, provider: usageProvider) {
+                StoredUsageLimitIndicator(store: model.usageLimitStore, provider: usageProvider) {
                     model.refreshUsageLimit(for: usageProvider, force: true)
                 }
                 .frame(width: 84)
@@ -277,16 +272,6 @@ struct ACPComposerToolbar: View {
             usageProvider = provider
             model.refreshUsageLimit(for: provider)
         }
-    }
-}
-
-private struct ACPStoredUsageLimitIndicator: View {
-    @ObservedObject var store: UsageLimitStore
-    let provider: UsageLimitProvider
-    let refresh: () -> Void
-
-    var body: some View {
-        UsageLimitIndicator(snapshot: store.limits[provider], refresh: refresh)
     }
 }
 
@@ -373,11 +358,14 @@ struct ACPModePicker: View {
 
 private struct ACPModelPickerMenu: View {
     @Environment(\.appTheme) private var appTheme
+    @EnvironmentObject private var appModel: AppModel
     @ObservedObject var controller: ACPChatController
     @State private var isOpen = false
     @State private var hovering = false
-    @State private var pinnedIDs: [String] = PinnedModels.ids
     @State private var searchText = ""
+    @State private var draggingID: String?
+    @State private var dropTargetID: String?
+    @State private var dropAfter = false
     @FocusState private var searchFocused: Bool
 
     private var selectedModelName: String {
@@ -399,20 +387,19 @@ private struct ACPModelPickerMenu: View {
 
     private var pinnedModels: [ModelInfo] {
         let byID = Dictionary(uniqueKeysWithValues: controller.models.map { ($0.id, $0) })
-        let base = pinnedIDs.compactMap { byID[$0] }
+        let base = appModel.pinnedModelIDs.compactMap { byID[$0] }
         guard !normalizedSearch.isEmpty else { return base }
         return base.filter { matchesSearch($0) }
     }
 
     private var unpinnedModels: [ModelInfo] {
-        let base = controller.models.filter { !pinnedIDs.contains($0.id) }
+        let base = controller.models.filter { !appModel.isModelPinned($0.id) }
         guard !normalizedSearch.isEmpty else { return base }
         return base.filter { matchesSearch($0) }
     }
 
     var body: some View {
         Button {
-            pinnedIDs = PinnedModels.ids
             if !isOpen { searchText = "" }
             isOpen.toggle()
             if isOpen { DispatchQueue.main.async { searchFocused = true } }
@@ -461,7 +448,7 @@ private struct ACPModelPickerMenu: View {
                                 .padding(.vertical, 18)
                         } else {
                             ForEach(pinnedModels) { model in
-                                row(model)
+                                pinnedRow(model)
                             }
                             if !pinnedModels.isEmpty && !unpinnedModels.isEmpty {
                                 PopoverMenuDivider()
@@ -479,72 +466,72 @@ private struct ACPModelPickerMenu: View {
             .frame(maxHeight: 420)
             .glowPresentationBackground()
         }
+        .onChange(of: isOpen) { _, open in
+            if !open {
+                draggingID = nil
+                dropTargetID = nil
+                dropAfter = false
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pinnedRow(_ model: ModelInfo) -> some View {
+        if normalizedSearch.isEmpty {
+            row(model)
+                .opacity(draggingID == model.id ? 0.5 : 1)
+                .overlay(alignment: dropAfter ? .bottom : .top) {
+                    if dropTargetID == model.id, draggingID != model.id {
+                        Rectangle()
+                            .fill(appTheme.brass)
+                            .frame(height: 2)
+                            .padding(.horizontal, 8)
+                    }
+                }
+                .onDrag {
+                    draggingID = model.id
+                    dropTargetID = nil
+                    let dragged = model.id
+                    return PinnedModelDragProvider(id: dragged) {
+                        Task { @MainActor in
+                            if draggingID == dragged {
+                                draggingID = nil
+                                dropTargetID = nil
+                                dropAfter = false
+                            }
+                        }
+                    }
+                }
+                .onDrop(
+                    of: [UTType.plainText],
+                    delegate: PinnedModelDropDelegate(
+                        targetID: model.id,
+                        draggingID: $draggingID,
+                        dropTargetID: $dropTargetID,
+                        dropAfter: $dropAfter,
+                        model: appModel
+                    )
+                )
+        } else {
+            row(model)
+        }
     }
 
     private func row(_ model: ModelInfo) -> some View {
-        ModelPickerRow(
+        let pinned = appModel.isModelPinned(model.id)
+        return ModelPickerRow(
             model: model,
             isSelected: model.id == controller.selectedModelID,
-            isPinned: pinnedIDs.contains(model.id),
+            isPinned: pinned,
+            shortcut: pinned ? appModel.favoriteShortcutLabel(for: model.id) : nil,
             select: {
                 Task { await controller.setModel(model.id) }
                 isOpen = false
             },
             togglePin: {
-                PinnedModels.toggle(model.id)
-                pinnedIDs = PinnedModels.ids
+                appModel.togglePinnedModel(model.id)
             }
         )
-    }
-}
-
-private struct ACPThinkingDial: View {
-    @Environment(\.appTheme) private var appTheme
-    @ObservedObject var controller: ACPChatController
-    @State private var hovering = false
-
-    private var levels: [String] { controller.availableThinkingLevels }
-    private var index: Int { levels.firstIndex(of: controller.thinkingLevel) ?? 0 }
-
-    var body: some View {
-        Button {
-            guard !levels.isEmpty else { return }
-            let next = levels[(index + 1) % levels.count]
-            Task { await controller.setThinkingLevel(next) }
-        } label: {
-            HStack(spacing: 6) {
-                HStack(alignment: .bottom, spacing: 2) {
-                    ForEach(1..<max(2, levels.count), id: \.self) { bar in
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(bar <= index ? appTheme.brass : appTheme.muted.opacity(0.45))
-                            .frame(width: 3, height: 3 + CGFloat(bar) * 9 / CGFloat(max(1, levels.count - 1)))
-                    }
-                }
-                .frame(height: 12, alignment: .bottom)
-                Text(ThinkingDial.title(controller.thinkingLevel))
-                    .font(AppFonts.ui(11.5, weight: .medium))
-                    .foregroundStyle(hovering ? appTheme.text : appTheme.secondaryText)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("Thinking level")
-        .contextMenu {
-            ForEach(levels, id: \.self) { level in
-                Button {
-                    Task { await controller.setThinkingLevel(level) }
-                } label: {
-                    if level == controller.thinkingLevel {
-                        Label(ThinkingDial.title(level), systemImage: "checkmark")
-                    } else {
-                        Text(ThinkingDial.title(level))
-                    }
-                }
-            }
-        }
     }
 }
 

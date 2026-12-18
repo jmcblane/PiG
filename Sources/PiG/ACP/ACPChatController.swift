@@ -76,6 +76,9 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
     private var toolMetaByID: [String: (name: String, title: String?, kind: String?)] = [:]
     private var pendingLiveUpdates: [[String: Any]] = []
     private var pendingUpdateFlushTask: Task<Void, Never>?
+    private var finalizeFadeTask: Task<Void, Never>?
+    private var streamingTextByMessageID: [String: String] = [:]
+    private var streamingThinkingByMessageID: [String: String] = [:]
 
     var permissionPrompt: ACPPermissionPrompt? { permissionPrompts.first }
     var hasLiveWork: Bool { isWorking || permissionPrompt != nil }
@@ -138,6 +141,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
         settingsTask?.cancel()
         promptCancelTask?.cancel()
         pendingUpdateFlushTask?.cancel()
+        finalizeFadeTask?.cancel()
         let owned = client
         Task { @MainActor in owned?.stop() }
     }
@@ -267,6 +271,8 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             if hasReplayMessages {
                 rawInputByToolID.removeAll()
                 toolMetaByID.removeAll()
+                streamingTextByMessageID.removeAll()
+                streamingThinkingByMessageID.removeAll()
                 var replayed: [ChatMessage] = []
                 for update in updates {
                     _ = applySessionUpdate(update, into: &replayed, isReplaying: true)
@@ -309,7 +315,14 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
     private typealias LiveSession = (client: ACPClient, id: String)
 
     private func disconnectClient() {
+        if finalizeFadeTask != nil {
+            finalizeFadeTask?.cancel()
+            finalizeFadeTask = nil
+            completeFinalizedMessages(stopReason: "stop")
+        }
         flushPendingLiveUpdates()
+        streamingTextByMessageID.removeAll()
+        streamingThinkingByMessageID.removeAll()
         settingsTask?.cancel()
         settingsTask = nil
         rejectedModeError = nil
@@ -352,6 +365,11 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
         let steering = promptID != nil
         guard !steering || canSteer else { return false }
 
+        if finalizeFadeTask != nil {
+            finalizeFadeTask?.cancel()
+            finalizeFadeTask = nil
+            completeFinalizedMessages(stopReason: "stop")
+        }
         errorText = nil
         dismissedErrorToast = nil
         markRuntimeUsed()
@@ -686,7 +704,13 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
         case "agent_thought_chunk":
             if let text = extractText(from: update["content"]) {
                 let idx = ensureAssistantMessage(forTool: false, isReplaying: isReplaying, in: &target)
-                target[idx].thinking += text
+                if target[idx].isStreaming {
+                    let full = (streamingThinkingByMessageID[target[idx].id] ?? target[idx].thinking) + text
+                    streamingThinkingByMessageID[target[idx].id] = full
+                    target[idx].thinking = StreamingParagraphs.finishedPrefix(of: full)
+                } else {
+                    target[idx].thinking += text
+                }
                 if !isReplaying {
                     if promptID != nil, !isThinking { isThinking = true }
                     return true
@@ -699,7 +723,13 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             if let content = update["content"] as? [String: Any] {
                 let type = content["type"] as? String
                 if type == "text", let text = content["text"] as? String {
-                    target[idx].text += text
+                    if target[idx].isStreaming {
+                        let full = (streamingTextByMessageID[target[idx].id] ?? target[idx].text) + text
+                        streamingTextByMessageID[target[idx].id] = full
+                        target[idx].text = StreamingParagraphs.finishedPrefix(of: full)
+                    } else {
+                        target[idx].text += text
+                    }
                 } else if type == "image", let data = content["data"] as? String {
                     let mime = content["mimeType"] as? String ?? "image/png"
                     target[idx].images.append(ImageAttachment(name: "Image", mimeType: mime, data: data))
@@ -863,6 +893,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
     private func ensureAssistantMessage(forTool: Bool, isReplaying: Bool, in target: inout [ChatMessage]) -> Int {
         if let lastIndex = target.indices.last, target[lastIndex].role == .assistant {
             if !forTool && !target[lastIndex].tools.isEmpty {
+                flushStreamingBuffers(forMessageAt: lastIndex, in: &target)
                 target[lastIndex].isStreaming = false
                 if target[lastIndex].stopReason == nil {
                     target[lastIndex].stopReason = "toolUse"
@@ -936,6 +967,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             target[location.messageIndex].tools[location.toolIndex] = existing
         } else {
             let msgIndex = ensureAssistantMessage(forTool: true, isReplaying: isReplaying, in: &target)
+            flushStreamingBuffers(forMessageAt: msgIndex, in: &target)
             let tool = ToolDisplay(
                 id: toolCallID,
                 name: normalizedName,
@@ -1076,8 +1108,58 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
         return "Edited \(shortPath)\n--- before\n\(oldText)\n+++ after\n\(newText)"
     }
 
+    @discardableResult
+    private func flushStreamingBuffers(forMessageAt index: Int, in target: inout [ChatMessage]) -> Bool {
+        let id = target[index].id
+        var changed = false
+        if let text = streamingTextByMessageID.removeValue(forKey: id) {
+            if target[index].text != text { changed = true }
+            target[index].text = text
+        }
+        if let thinking = streamingThinkingByMessageID.removeValue(forKey: id) {
+            if target[index].thinking != thinking { changed = true }
+            target[index].thinking = thinking
+        }
+        return changed
+    }
+
     private func finalizeStreamingMessages(stopReason: String) {
+        finalizeFadeTask?.cancel()
+        finalizeFadeTask = nil
         flushPendingLiveUpdates()
+        var working = messages
+        var revealedStreamingIDs: [String] = []
+        for index in working.indices {
+            let wasStreaming = working[index].isStreaming
+            let revealed = flushStreamingBuffers(forMessageAt: index, in: &working)
+            if wasStreaming && revealed {
+                revealedStreamingIDs.append(working[index].id)
+            }
+        }
+        streamingTextByMessageID.removeAll()
+        streamingThinkingByMessageID.removeAll()
+
+        if !revealedStreamingIDs.isEmpty && stopReason != "cancelled" {
+            if working != messages {
+                messages = working
+            }
+            streamingFrameToken &+= 1
+            finalizeFadeTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.finalizeFadeTask = nil
+                self.completeFinalizedMessages(stopReason: stopReason)
+            }
+            return
+        }
+
+        if working != messages {
+            messages = working
+        }
+        completeFinalizedMessages(stopReason: stopReason)
+    }
+
+    private func completeFinalizedMessages(stopReason: String) {
         let now = Date()
         var working = messages
         for index in working.indices where working[index].isStreaming {

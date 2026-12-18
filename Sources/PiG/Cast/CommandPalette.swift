@@ -344,8 +344,6 @@ struct CommandPalette: View {
         return sessionCache.filter { !open.contains($0.inboxKey) }
     }
 
-    /// Every known session, Antigravity chat, and Hermes chat, newest first. Built once per palette and
-    /// again when the archive finishes loading, not on each keystroke.
     private func buildSessionItems() -> [PaletteItem] {
         var seen = Set<String>()
         let all = (model.sessionsByProject.values.flatMap { $0 } + model.archivedSessionsByProject.values.flatMap { $0 })
@@ -393,16 +391,7 @@ struct CommandPalette: View {
                     keywords: "antigravity acp"
                 ) { model.openACPSession(summary) }
             }
-        let hermes = model.hermesChats.map { chat in
-            PaletteItem(
-                id: "hermes:\(chat.id)", kind: .sessions,
-                title: chat.title,
-                subtitle: model.hermesAgent(for: chat)?.name ?? "Hermes",
-                icon: .chat(model.chatIcon(for: chat)),
-                inboxKey: "chat:hermes:\(chat.id)"
-            ) { model.selectHermesChat(agentID: chat.agentID, chatID: chat.id) }
-        }
-        return sessions + savedACP + discoveredACP + hermes
+        return sessions + savedACP + discoveredACP
     }
 
     private func agentItems() -> [PaletteItem] {
@@ -410,7 +399,7 @@ struct CommandPalette: View {
             PaletteItem(
                 id: "agent:\(agent.id)", kind: .agents,
                 title: agent.name, subtitle: agent.role,
-                icon: .chat(.agent(agent.look)),
+                icon: .chat(.agent(agent.icon)),
                 checked: model.selectedAgentID == agent.id
             ) { model.selectAgent(agent.id) }
         }
@@ -453,7 +442,7 @@ struct CommandPalette: View {
 
     private func modelItems() -> [PaletteItem] {
         _ = controllerRevision
-        let quick = (1...5).map { UserDefaults.standard.string(forKey: QuickModelSlots.key($0)) ?? "" }
+        let pinned = model.activePinnedModelIDs
         if let acp = model.selectedACPController {
             let models = acp.models.map { info in
                 PaletteItem(
@@ -462,7 +451,7 @@ struct CommandPalette: View {
                     subtitle: ACPProvider.antigravityDisplayName,
                     icon: .symbol("cpu"),
                     checked: acp.selectedModelID == info.id,
-                    shortcut: quick.firstIndex(of: info.id).map { "⌘\($0 + 1)" },
+                    shortcut: PinnedModels.shortcutLabel(for: info.id, in: pinned),
                     keywords: "antigravity"
                 ) { Task { await acp.setModel(info.id) } }
             }
@@ -495,7 +484,7 @@ struct CommandPalette: View {
                 subtitle: info.provider == ACPProvider.antigravity ? ACPProvider.antigravityDisplayName : info.provider,
                 icon: .symbol("cpu"),
                 checked: controller.selectedModelID == info.id,
-                shortcut: quick.firstIndex(of: info.id).map { "⌘\($0 + 1)" },
+                shortcut: PinnedModels.shortcutLabel(for: info.id, in: pinned),
                 keywords: info.isAntigravityACP ? "antigravity acp" : ""
             ) { controller.setModel(info.id) }
         }

@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import ImageIO
+import UniformTypeIdentifiers
 
 /// Model, thinking level, and subscription usage, shown under the composer.
 struct ComposerToolbar: View {
@@ -13,8 +14,12 @@ struct ComposerToolbar: View {
         HStack(alignment: .center, spacing: 6) {
             if let leading { leading }
             ModelPickerMenu(controller: controller, value: selectedModelName, provider: selectedModelProviderLabel)
-                .help(selectedModelProviderLabel.map { "\($0) · Model (⌘1–⌘5)" } ?? "Model (⌘1–⌘5)")
-            ThinkingDial(controller: controller)
+                .help(selectedModelProviderLabel.map { "\($0) · Model (⌘1–⌘9)" } ?? "Model (⌘1–⌘9)")
+            ThinkingDial(
+                levels: controller.availableThinkingLevels,
+                selected: controller.thinkingLevel,
+                onSelect: { controller.setThinkingLevel($0) }
+            )
             if selectedModel?.isAntigravityACP == true {
                 ACPModePicker(
                     modes: model.antigravityModes,
@@ -69,7 +74,7 @@ struct ComposerToolbar: View {
     }
 }
 
-private struct StoredUsageLimitIndicator: View {
+struct StoredUsageLimitIndicator: View {
     @ObservedObject var store: UsageLimitStore
     let provider: UsageLimitProvider
     let refresh: () -> Void
@@ -93,19 +98,19 @@ private struct ClaudeBridgeUsageLimitIndicator: View {
     }
 }
 
-/// Thinking level as rising bars. Click steps to the next level; right-click picks one.
 struct ThinkingDial: View {
     @Environment(\.appTheme) private var appTheme
-    @ObservedObject var controller: SessionController
+    let levels: [String]
+    let selected: String
+    let onSelect: (String) -> Void
     @State private var hovering = false
 
-    private var levels: [String] { controller.availableThinkingLevels }
-    private var index: Int { levels.firstIndex(of: controller.thinkingLevel) ?? 0 }
+    private var index: Int { levels.firstIndex(of: selected) ?? 0 }
 
     var body: some View {
         Button {
             guard !levels.isEmpty else { return }
-            controller.setThinkingLevel(levels[(index + 1) % levels.count])
+            onSelect(levels[(index + 1) % levels.count])
         } label: {
             HStack(spacing: 6) {
                 HStack(alignment: .bottom, spacing: 2) {
@@ -116,7 +121,7 @@ struct ThinkingDial: View {
                     }
                 }
                 .frame(height: 12, alignment: .bottom)
-                Text(Self.title(controller.thinkingLevel))
+                Text(Self.title(selected))
                     .font(AppFonts.ui(11.5, weight: .medium))
                     .foregroundStyle(hovering ? appTheme.text : appTheme.secondaryText)
             }
@@ -130,9 +135,9 @@ struct ThinkingDial: View {
         .contextMenu {
             ForEach(levels, id: \.self) { level in
                 Button {
-                    controller.setThinkingLevel(level)
+                    onSelect(level)
                 } label: {
-                    if level == controller.thinkingLevel {
+                    if level == selected {
                         Label(Self.title(level), systemImage: "checkmark")
                     } else {
                         Text(Self.title(level))
@@ -149,13 +154,16 @@ struct ThinkingDial: View {
 
 struct ModelPickerMenu: View {
     @Environment(\.appTheme) private var appTheme
+    @EnvironmentObject private var appModel: AppModel
     @ObservedObject var controller: SessionController
     let value: String
     var provider: String?
     @State private var isOpen = false
     @State private var hovering = false
-    @State private var pinnedIDs: [String] = PinnedModels.ids
     @State private var searchText = ""
+    @State private var draggingID: String?
+    @State private var dropTargetID: String?
+    @State private var dropAfter = false
     @FocusState private var searchFocused: Bool
 
     private var normalizedSearch: String {
@@ -169,7 +177,6 @@ struct ModelPickerMenu: View {
 
     var body: some View {
         Button {
-            pinnedIDs = PinnedModels.ids
             if !isOpen { searchText = "" }
             isOpen.toggle()
             if isOpen {
@@ -185,16 +192,23 @@ struct ModelPickerMenu: View {
             menuContent
                 .glowPresentationBackground()
         }
+        .onChange(of: isOpen) { _, open in
+            if !open {
+                draggingID = nil
+                dropTargetID = nil
+                dropAfter = false
+            }
+        }
     }
 
     private var pinnedModels: [ModelInfo] {
         let byID = Dictionary(uniqueKeysWithValues: controller.models.map { ($0.id, $0) })
-        let base = pinnedIDs.compactMap { byID[$0] }
+        let base = appModel.pinnedModelIDs.compactMap { byID[$0] }
         guard !normalizedSearch.isEmpty else { return base }
         return base.filter { matchesSearch($0) }
     }
     private var unpinnedModels: [ModelInfo] {
-        let base = controller.models.filter { !pinnedIDs.contains($0.id) }
+        let base = controller.models.filter { !appModel.isModelPinned($0.id) }
         guard !normalizedSearch.isEmpty else { return base }
         return base.filter { matchesSearch($0) }
     }
@@ -246,7 +260,7 @@ struct ModelPickerMenu: View {
                     }
                 } else {
                 ForEach(pinnedModels) { model in
-                    modelRow(model)
+                    pinnedModelRow(model)
                 }
                 if !pinnedModels.isEmpty && !unpinnedModels.isEmpty {
                     PopoverMenuDivider()
@@ -264,18 +278,61 @@ struct ModelPickerMenu: View {
         .frame(maxHeight: 420)
     }
 
+    @ViewBuilder
+    private func pinnedModelRow(_ model: ModelInfo) -> some View {
+        if normalizedSearch.isEmpty {
+            modelRow(model)
+                .opacity(draggingID == model.id ? 0.5 : 1)
+                .overlay(alignment: dropAfter ? .bottom : .top) {
+                    if dropTargetID == model.id, draggingID != model.id {
+                        Rectangle()
+                            .fill(appTheme.brass)
+                            .frame(height: 2)
+                            .padding(.horizontal, 8)
+                    }
+                }
+                .onDrag {
+                    draggingID = model.id
+                    dropTargetID = nil
+                    let dragged = model.id
+                    return PinnedModelDragProvider(id: dragged) {
+                        Task { @MainActor in
+                            if draggingID == dragged {
+                                draggingID = nil
+                                dropTargetID = nil
+                                dropAfter = false
+                            }
+                        }
+                    }
+                }
+                .onDrop(
+                    of: [UTType.plainText],
+                    delegate: PinnedModelDropDelegate(
+                        targetID: model.id,
+                        draggingID: $draggingID,
+                        dropTargetID: $dropTargetID,
+                        dropAfter: $dropAfter,
+                        model: appModel
+                    )
+                )
+        } else {
+            modelRow(model)
+        }
+    }
+
     private func modelRow(_ model: ModelInfo) -> some View {
-        ModelPickerRow(
+        let pinned = appModel.isModelPinned(model.id)
+        return ModelPickerRow(
             model: model,
             isSelected: model.id == controller.selectedModelID,
-            isPinned: pinnedIDs.contains(model.id),
+            isPinned: pinned,
+            shortcut: pinned ? appModel.favoriteShortcutLabel(for: model.id) : nil,
             select: {
                 controller.setModel(model.id)
                 isOpen = false
             },
             togglePin: {
-                PinnedModels.toggle(model.id)
-                pinnedIDs = PinnedModels.ids
+                appModel.togglePinnedModel(model.id)
             }
         )
     }
@@ -317,27 +374,89 @@ struct ModelPickerRow: View {
     let model: ModelInfo
     let isSelected: Bool
     let isPinned: Bool
+    var shortcut: String? = nil
     let select: () -> Void
     let togglePin: () -> Void
     @State private var hoveringStar = false
 
     var body: some View {
         PopoverPickerRow(title: model.displayName, isSelected: isSelected, action: select) { rowHovering in
-            Button(action: togglePin) {
-                Image(systemName: isPinned ? "star.fill" : "star")
-                    .font(AppFonts.ui(11))
-                    .foregroundStyle(isPinned || hoveringStar ? appTheme.brass : appTheme.muted)
-                    .opacity(isPinned || hoveringStar ? 1 : (rowHovering ? 0.9 : 0.35))
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                if let shortcut {
+                    Text(shortcut)
+                        .font(AppFonts.ui(11))
+                        .monospacedDigit()
+                        .foregroundStyle(appTheme.muted)
+                }
+                Button(action: togglePin) {
+                    Image(systemName: isPinned ? "star.fill" : "star")
+                        .font(AppFonts.ui(11))
+                        .foregroundStyle(isPinned || hoveringStar ? appTheme.brass : appTheme.muted)
+                        .opacity(isPinned || hoveringStar ? 1 : (rowHovering ? 0.9 : 0.35))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringStar = $0 }
+                .help(isPinned ? "Unpin" : "Pin to top")
+                .accessibilityLabel(isPinned ? "Unpin" : "Pin to top")
             }
-            .buttonStyle(.plain)
-            .onHover { hoveringStar = $0 }
-            .help(isPinned ? "Unpin" : "Pin to top")
-            .accessibilityLabel(isPinned ? "Unpin" : "Pin to top")
         }
         .contextMenu {
             Button(isPinned ? "Unpin" : "Pin to Top", action: togglePin)
         }
     }
+}
+
+struct PinnedModelDropDelegate: DropDelegate {
+    let targetID: String
+    @Binding var draggingID: String?
+    @Binding var dropTargetID: String?
+    @Binding var dropAfter: Bool
+    let model: AppModel
+
+    func dropEntered(info: DropInfo) { update(info) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        update(info)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropTargetID == targetID { dropTargetID = nil }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let draggingID, draggingID != targetID else {
+            clear()
+            return false
+        }
+        model.movePinnedModel(draggingID, relativeTo: targetID, after: dropAfter)
+        clear()
+        return true
+    }
+
+    private func update(_ info: DropInfo) {
+        guard let draggingID, draggingID != targetID else { return }
+        dropTargetID = targetID
+        dropAfter = info.location.y > 14
+    }
+
+    private func clear() {
+        draggingID = nil
+        dropTargetID = nil
+        dropAfter = false
+    }
+}
+
+final class PinnedModelDragProvider: NSItemProvider {
+    private let onEnd: @Sendable () -> Void
+
+    init(id: String, onEnd: @escaping @Sendable () -> Void) {
+        self.onEnd = onEnd
+        super.init()
+        registerObject(id as NSString, visibility: .all)
+    }
+
+    deinit { onEnd() }
 }

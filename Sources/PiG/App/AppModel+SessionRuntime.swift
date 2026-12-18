@@ -3,16 +3,6 @@ import SwiftUI
 import AppKit
 
 extension AppModel {
-    func unloadOtherSessions(keeping controller: SessionController?) {
-        var count = 0
-        for item in controllers.values where item.id != controller?.id && item.isProcessActive && !item.hasLiveWork {
-            item.stopRPC()
-            count += 1
-        }
-        count += unloadOtherACPSessions(keepingID: controller == nil ? selectedACPChatID : nil)
-        statusLine = "Unloaded \(count) idle chat\(count == 1 ? "" : "s")."
-    }
-
     func unloadAllIdleSessions(includeSelected: Bool = true) {
         var count = 0
         for item in controllers.values where item.isProcessActive && !item.hasLiveWork {
@@ -162,8 +152,6 @@ extension AppModel {
             controller.stopRPC()
         }
         landingDraftController?.stopRPC()
-        hermesLandingDraftController?.stop()
-        for controller in hermesControllers.values { controller.stop() }
         for controller in acpControllers.values { controller.stopProcess() }
     }
 
@@ -172,7 +160,7 @@ extension AppModel {
     }
 
     func updateSessionUnloadPolling() {
-        guard sessionRuntimePolicy == .hybrid, hasActiveRuntimeProcesses else {
+        guard hasActiveRuntimeProcesses else {
             sessionUnloadTask?.cancel()
             sessionUnloadTask = nil
             return
@@ -181,7 +169,7 @@ extension AppModel {
         sessionUnloadTask = Task { [weak self] in
             defer { self?.sessionUnloadTask = nil }
             while !Task.isCancelled {
-                guard let self, self.sessionRuntimePolicy == .hybrid, self.hasActiveRuntimeProcesses else { break }
+                guard let self, self.hasActiveRuntimeProcesses else { break }
                 let delay = self.nextSessionUnloadDelay()
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard !Task.isCancelled else { break }
@@ -214,7 +202,6 @@ extension AppModel {
     }
 
     private func enforceSessionUnloadPolicy() {
-        guard sessionRuntimePolicy == .hybrid else { return }
         let now = Date()
         for controller in unloadCandidates(includeSelected: false) where now.timeIntervalSince(controller.lastRuntimeUse) >= idleUnloadInterval {
             controller.stopRPC()
@@ -224,7 +211,6 @@ extension AppModel {
     }
 
     func enforceLoadedSessionLimit() {
-        guard sessionRuntimePolicy == .hybrid else { return }
         let candidates = unloadCandidates(includeSelected: false).sorted { $0.lastRuntimeUse < $1.lastRuntimeUse }
         let overflow = candidates.count - maxLoadedIdleSessions
         guard overflow > 0 else { return }
@@ -279,10 +265,6 @@ extension AppModel {
             piMaintenance.presentUpdates(cwd: cwd, projectName: projectName, requestedAction: action)
         case .showPiChangelog:
             piMaintenance.openChangelog()
-        case .unloadOthers(let controllerID):
-            unloadOtherSessions(keeping: controllers[controllerID])
-        case .unloadAllIdle:
-            unloadAllIdleSessions()
         case .extensionUIChanged:
             objectWillChange.send()
         case .log(let message):

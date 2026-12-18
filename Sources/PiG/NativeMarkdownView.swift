@@ -534,8 +534,7 @@ struct NativeMarkdownView: View {
             cacheable: !isStreaming
         )
         let palette = theme.palette.markdown
-        // Paragraph streaming fades in each block as it is revealed.
-        let fadesIn = isStreaming && !reduceMotion && ResponseStreamingPreference.current == .paragraphs
+        let fadesIn = isStreaming && !reduceMotion
         VStack(alignment: .leading, spacing: 10) {
             ForEach(prepared.segments.indices, id: \.self) { index in
                 segmentView(prepared.segments[index], index: index, prepared: prepared, palette: palette, fadesIn: fadesIn)

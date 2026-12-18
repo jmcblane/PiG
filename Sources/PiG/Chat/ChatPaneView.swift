@@ -48,7 +48,6 @@ struct ChatPaneView: View {
                 let terminal = terminalRect(in: size, workspace: workspace)
                 let draftKey = controller?.id
                     ?? model.selectedACPController.map { "acp:\($0.id)" }
-                    ?? model.selectedHermesController.map { "hermes:\($0.chatID)" }
                     ?? "__none__"
 
                 ZStack(alignment: .topLeading) {

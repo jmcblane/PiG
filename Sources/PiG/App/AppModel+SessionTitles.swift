@@ -38,7 +38,6 @@ extension AppModel {
         let mode = sessionNamingModelMode
         let modelID = mode == .specific ? sessionNamingModelID
             : (controller?.selectedModelID.nonEmptyTrimmed ?? DefaultModelSchedule.effectiveModelID() ?? "")
-        let thinkingLevel = sessionNamingThinkingLevel
         statusLine = "Generating chat title…"
         Task {
             defer { sessionsGeneratingTitles.remove(path) }
@@ -51,13 +50,7 @@ extension AppModel {
                 statusLine = "No chat messages available to generate a title."
                 return
             }
-            var title: String?
-            if mode != .apple {
-                title = await SessionTitleGenerator.generate(from: conversation, modelID: modelID, thinkingLevel: thinkingLevel)
-            }
-            if title == nil {
-                title = await AppleIntelligenceNaming.generateTitle(from: conversation)
-            }
+            let title = await SessionTitleGenerator.generate(from: conversation, modelID: modelID, thinkingLevel: "low")
             guard let title else {
                 statusLine = "Could not generate chat title. Check the naming model settings."
                 return

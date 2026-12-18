@@ -57,9 +57,7 @@ struct ToolActivityIndicator: View {
     }
 
     private var workingRingNSColor: NSColor {
-        appTheme.choice == .monokaiProSpectrum
-            ? ThemeRGB(hex: 0xfce566).nsColor
-            : appTheme.palette.accent.nsColor
+        appTheme.palette.accent.nsColor
     }
 
     private var accessibilityLabel: String {
@@ -631,20 +629,14 @@ struct ToolRow: View {
     private var titleNSColor: NSColor {
         switch tool.status {
         case .pending: return appTheme.palette.muted.nsColor
-        case .running:
-            return appTheme.choice == .monokaiProSpectrum
-                ? ThemeRGB(hex: 0xfce566).nsColor
-                : appTheme.palette.accent.nsColor
+        case .running: return appTheme.palette.accent.nsColor
         case .succeeded: return appTheme.palette.text.nsColor
         case .failed: return appTheme.palette.danger.nsColor
         }
     }
 
     private var runningSubjectNSColor: NSColor {
-        let base = appTheme.choice == .monokaiProSpectrum
-            ? ThemeRGB(hex: 0xfce566).nsColor
-            : appTheme.palette.accent.nsColor
-        return base.withAlphaComponent(0.8)
+        appTheme.palette.accent.nsColor.withAlphaComponent(0.8)
     }
 
     private func titleText(_ title: ToolRowTitle) -> some View {

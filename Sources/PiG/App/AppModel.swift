@@ -31,7 +31,6 @@ struct SessionDeletionRequest: Identifiable {
 struct InboxDismissalUndo {
     let items: [(id: String, index: Int)]
     let selectedControllerID: String?
-    let selectedHermesChatID: String?
     let selectedACPChatID: String?
     let title: String
 }
@@ -62,21 +61,12 @@ final class AppModel: ObservableObject {
         didSet { SessionInboxStore.save(sessionInboxIDs) }
     }
     @Published var inboxDismissalUndo: InboxDismissalUndo?
-    // Agents (see AppModel+Agents.swift).
     @Published var agents: [Agent] = AgentStore.load()
-    /// Set only for agent landings and Hermes chats; pi threads use selectedControllerID.
     @Published var selectedAgentID: String?
-    @Published var selectedHermesChatID: String?
-    @Published var hermesLandingDraftController: HermesChatController?
     @Published var agentSessionRecords = AgentSessionStore.load()
     @Published var agentRecentSessions: [String: [SessionSummary]] = [:]
     @Published var agentEditorRequest: AgentEditorRequest?
     @Published var agentEditorInSettings = false
-    /// Hermes controllers keyed by chat UUID.
-    @Published var hermesControllers: [String: HermesChatController] = [:]
-    @Published var hermesChats: [HermesChatRecord] = HermesChatStore.load()
-    /// Hermes replies finished while their chat was not selected.
-    @Published var hermesUnreadChatIDs: Set<String> = []
     // Antigravity ACP (see AppModel+ACP.swift).
     @Published var antigravityModels: [ModelInfo] = []
     @Published var antigravityModes: [ACPModeInfo] = ACPModeInfo.antigravityDefaults
@@ -103,6 +93,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var pinnedResourceIDs: [String] = PinnedResourceStore.ids {
         didSet { PinnedResourceStore.save(pinnedResourceIDs) }
     }
+    @Published private(set) var pinnedModelIDs: [String] = PinnedModels.ids {
+        didSet { PinnedModels.ids = pinnedModelIDs }
+    }
     @Published var selectedProjectPath: String?
     @Published var newChatHomeRequestID = 0
     @Published var composingQuickChat = false
@@ -117,9 +110,6 @@ final class AppModel: ObservableObject {
         set { landingDraft.images = newValue }
     }
     var pendingLandingModelSelection: (controllerID: String, modelID: String)?
-    @Published var composerFocusAccent: Bool = ComposerFocusAccentPreference.enabled {
-        didSet { ComposerFocusAccentPreference.enabled = composerFocusAccent }
-    }
     @Published var showThinkingTraces: Bool = ThinkingTracePreference.enabled {
         didSet { ThinkingTracePreference.enabled = showThinkingTraces }
     }
@@ -139,12 +129,6 @@ final class AppModel: ObservableObject {
     }
     @Published var selectedTheme: AppThemeChoice = AppThemeChoice.stored {
         didSet { AppThemeChoice.stored = selectedTheme }
-    }
-    @Published var sessionRuntimePolicy: SessionRuntimePolicy = SessionRuntimePolicy.stored {
-        didSet {
-            SessionRuntimePolicy.stored = sessionRuntimePolicy
-            updateSessionUnloadPolling()
-        }
     }
     @Published var notificationsEnabled: Bool = NotificationPreference.enabled {
         didSet { NotificationPreference.enabled = notificationsEnabled }
@@ -179,6 +163,12 @@ final class AppModel: ObservableObject {
     @Published var defaultThinkingLevel: String = GlobalThinkingSelection.level {
         didSet { GlobalThinkingSelection.level = defaultThinkingLevel; refreshLandingModelDefaults() }
     }
+    @Published var scheduledWorkThinkingLevel: String = DefaultModelSchedule.workThinkingLevel {
+        didSet { DefaultModelSchedule.workThinkingLevel = scheduledWorkThinkingLevel; refreshLandingModelDefaults() }
+    }
+    @Published var scheduledOffHoursThinkingLevel: String = DefaultModelSchedule.offHoursThinkingLevel {
+        didSet { DefaultModelSchedule.offHoursThinkingLevel = scheduledOffHoursThinkingLevel; refreshLandingModelDefaults() }
+    }
     @Published var automaticSessionNamingEnabled: Bool = SessionNamingPreference.enabled {
         didSet { SessionNamingPreference.enabled = automaticSessionNamingEnabled }
     }
@@ -187,9 +177,6 @@ final class AppModel: ObservableObject {
     }
     @Published var sessionNamingModelID: String = SessionNamingPreference.modelID ?? "" {
         didSet { SessionNamingPreference.modelID = sessionNamingModelID }
-    }
-    @Published var sessionNamingThinkingLevel: String = SessionNamingPreference.thinkingLevel {
-        didSet { SessionNamingPreference.thinkingLevel = sessionNamingThinkingLevel }
     }
     @Published private(set) var sessionNamingModels: [ModelInfo] = []
     @Published private(set) var modelCatalogLoadState: ModelCatalogLoadState = .loading
@@ -368,6 +355,46 @@ final class AppModel: ObservableObject {
             return
         }
         pinnedResourceIDs.insert(draggedID, at: targetIndex + (after ? 1 : 0))
+    }
+
+    var activePinnedModelIDs: [String] {
+        var known = Set(selectableNewChatModels.map(\.id))
+        if let models = activeComposerController?.models {
+            known.formUnion(models.map(\.id))
+        }
+        if let models = selectedACPController?.models {
+            known.formUnion(models.map(\.id))
+        }
+        guard !known.isEmpty else { return pinnedModelIDs }
+        return pinnedModelIDs.filter { known.contains($0) }
+    }
+
+    func favoriteShortcutLabel(for id: String) -> String? {
+        PinnedModels.shortcutLabel(for: id, in: activePinnedModelIDs)
+    }
+
+    func isModelPinned(_ id: String) -> Bool {
+        pinnedModelIDs.contains(id)
+    }
+
+    func togglePinnedModel(_ id: String) {
+        if let index = pinnedModelIDs.firstIndex(of: id) {
+            pinnedModelIDs.remove(at: index)
+        } else {
+            pinnedModelIDs.append(id)
+        }
+    }
+
+    func movePinnedModel(_ draggedID: String, relativeTo targetID: String, after: Bool) {
+        guard draggedID != targetID,
+              pinnedModelIDs.contains(draggedID),
+              pinnedModelIDs.contains(targetID) else { return }
+        pinnedModelIDs.removeAll { $0 == draggedID }
+        guard let targetIndex = pinnedModelIDs.firstIndex(of: targetID) else {
+            pinnedModelIDs.append(draggedID)
+            return
+        }
+        pinnedModelIDs.insert(draggedID, at: targetIndex + (after ? 1 : 0))
     }
 
     func runCustomAction(_ action: CustomAction) {

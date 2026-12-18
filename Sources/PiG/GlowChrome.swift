@@ -6,17 +6,14 @@ import AppKit
 
 // MARK: - Panel
 
-/// Panel fill with the theme's glow tinting the top edge. Flat themes get the plain panel.
 struct GlowPanelFill: View {
     @Environment(\.appTheme) private var appTheme
 
     var body: some View {
         ZStack(alignment: .top) {
             appTheme.panel
-            if let glow = appTheme.choice.glow {
-                LinearGradient(colors: [glow.top.color.opacity(0.08), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 90)
-            }
+            LinearGradient(colors: [appTheme.choice.glow.top.color.opacity(0.08), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 90)
         }
     }
 }

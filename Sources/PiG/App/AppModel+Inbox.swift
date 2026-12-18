@@ -49,7 +49,6 @@ extension AppModel {
         }
         guard !removedIDs.contains(where: {
             inboxController(for: $0)?.hasLiveWork == true
-                || inboxHermesController(for: $0)?.isWorking == true
                 || inboxACPController(for: $0)?.hasLiveWork == true
         }) else {
             statusLine = "A working chat cannot be marked done."
@@ -67,17 +66,14 @@ extension AppModel {
             let selectedIDs = Set([inboxID(for: controller), "controller:\(controller.id)"])
             return removedIDs.isDisjoint(with: selectedIDs) ? nil : controller.id
         }
-        let removedSelectedHermesChatID = selectedHermesChatID.flatMap { removedIDs.contains("hermes:\($0)") ? $0 : nil }
         let removedSelectedACPChatID = selectedACPChatID.flatMap { removedIDs.contains("acp:\($0)") ? $0 : nil }
         let title = inboxACPChat(for: itemID)?.title
-            ?? inboxHermesChat(for: itemID)?.title
             ?? inboxController(for: itemID)?.title
             ?? inboxSummary(for: itemID)?.title
             ?? "Chat"
         inboxDismissalUndo = InboxDismissalUndo(
             items: removedItems,
             selectedControllerID: removedSelectedControllerID,
-            selectedHermesChatID: removedSelectedHermesChatID,
             selectedACPChatID: removedSelectedACPChatID,
             title: title.isEmpty ? "Untitled" : title
         )
@@ -88,17 +84,12 @@ extension AppModel {
             activeControllerIDs.remove(controller.id)
         }
 
-        for record in hermesChats where removedIDs.contains("hermes:\(record.id)") {
-            hermesControllers[record.id]?.stop()
-            hermesUnreadChatIDs.remove(record.id)
-        }
-
         for record in acpChats where removedIDs.contains("acp:\(record.id)") {
             acpControllers[record.id]?.stopProcess()
             acpUnreadChatIDs.remove(record.id)
         }
 
-        if removedSelectedControllerID != nil || removedSelectedHermesChatID != nil || removedSelectedACPChatID != nil {
+        if removedSelectedControllerID != nil || removedSelectedACPChatID != nil {
             clearAgentSelection()
             selectedControllerID = nil
             selectedACPChatID = nil
@@ -118,9 +109,6 @@ extension AppModel {
             selectedControllerID = controllerID
             selectedProjectPath = controller.projectPath
             composingQuickChat = false
-        }
-        if let chatID = undo.selectedHermesChatID, let chat = hermesChats.first(where: { $0.id == chatID }) {
-            selectHermesChat(agentID: chat.agentID, chatID: chatID)
         }
         if let acpChatID = undo.selectedACPChatID, acpChats.contains(where: { $0.id == acpChatID }) {
             selectACPChat(acpChatID)
@@ -168,14 +156,6 @@ extension AppModel {
             if let summary = sessions.first(where: { $0.filePath == path }) { return summary }
         }
         return nil
-    }
-
-    func removeHermesInboxItem(_ chatID: String) {
-        let itemID = "hermes:\(chatID)"
-        sessionInboxIDs.removeAll { $0 == itemID }
-        if inboxDismissalUndo?.items.contains(where: { $0.id == itemID }) == true {
-            inboxDismissalUndo = nil
-        }
     }
 
     func appendInboxID(_ itemID: String) {

@@ -198,36 +198,23 @@ extension SessionController {
 
     private func requestAutomaticSessionTitle(for initialPrompt: String, replacing fallbackTitle: String) {
         guard SessionNamingPreference.enabled else { return }
-        let mode = SessionNamingPreference.modelMode
         let modelID: String
-        switch mode {
-        case .apple:
-            modelID = ""
+        switch SessionNamingPreference.modelMode {
         case .session:
             modelID = selectedModelID
         case .specific:
             modelID = SessionNamingPreference.modelID ?? ""
         }
-        let thinkingLevel = SessionNamingPreference.thinkingLevel
+        guard !modelID.isEmpty else { return }
         let requestID = UUID()
         automaticTitleTask?.cancel()
         automaticTitleRequestID = requestID
         automaticTitleTask = Task { [weak self] in
-            let generatedTitle: String?
-            if mode == .apple {
-                generatedTitle = await AppleIntelligenceNaming.generateTitle(from: initialPrompt)
-            } else {
-                let configuredTitle = modelID.isEmpty ? nil : await SessionTitleGenerator.generate(
-                    from: initialPrompt,
-                    modelID: modelID,
-                    thinkingLevel: thinkingLevel
-                )
-                if configuredTitle != nil || Task.isCancelled {
-                    generatedTitle = configuredTitle
-                } else {
-                    generatedTitle = await AppleIntelligenceNaming.generateTitle(from: initialPrompt)
-                }
-            }
+            let generatedTitle = await SessionTitleGenerator.generate(
+                from: initialPrompt,
+                modelID: modelID,
+                thinkingLevel: "low"
+            )
             guard let self, self.automaticTitleRequestID == requestID else { return }
             defer { self.automaticTitleTask = nil }
             guard !Task.isCancelled else {

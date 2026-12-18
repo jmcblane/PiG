@@ -98,29 +98,29 @@ extension Notification.Name {
     static let pigPresentDialog = Notification.Name("pigPresentDialog")
 }
 
-/// Theme background, plus the theme's glow (warm from the top, cool from the corner) if it has one.
 struct WindowBackdrop: View {
     @Environment(\.appTheme) private var appTheme
 
     var body: some View {
+        let glow = appTheme.choice.glow
+        let topOpacity = appTheme.choice.isLight ? 0.09 : 0.13
+        let cornerOpacity = appTheme.choice.isLight ? 0.05 : 0.06
         ZStack {
             appTheme.background
-            if let glow = appTheme.choice.glow {
-                GeometryReader { geometry in
-                    let size = geometry.size
-                    RadialGradient(
-                        colors: [glow.top.color.opacity(0.13), .clear],
-                        center: UnitPoint(x: 0.5, y: -0.1),
-                        startRadius: 0,
-                        endRadius: max(size.width, size.height) * 0.6
-                    )
-                    RadialGradient(
-                        colors: [glow.corner.color.opacity(0.06), .clear],
-                        center: .bottomTrailing,
-                        startRadius: 0,
-                        endRadius: max(size.width, size.height) * 0.55
-                    )
-                }
+            GeometryReader { geometry in
+                let size = geometry.size
+                RadialGradient(
+                    colors: [glow.top.color.opacity(topOpacity), .clear],
+                    center: UnitPoint(x: 0.5, y: -0.1),
+                    startRadius: 0,
+                    endRadius: max(size.width, size.height) * 0.6
+                )
+                RadialGradient(
+                    colors: [glow.corner.color.opacity(cornerOpacity), .clear],
+                    center: .bottomTrailing,
+                    startRadius: 0,
+                    endRadius: max(size.width, size.height) * 0.55
+                )
             }
         }
         .ignoresSafeArea()
@@ -157,15 +157,17 @@ private struct UnifiedGlobalToast: View {
     }
 }
 
-private struct ACPChatToastBranch: View {
+private struct ChatErrorToastBranch: View {
     @Environment(\.appTheme) private var appTheme
     @EnvironmentObject private var model: AppModel
-    @ObservedObject var controller: ACPChatController
+    let toastID: String
+    let error: String?
+    let dismissedError: String?
+    let onDismissError: (String) -> Void
     @Binding var dismissedStatus: String?
 
     private var visibleError: String? {
-        guard let error = controller.errorText, !error.isEmpty else { return nil }
-        if controller.dismissedErrorToast == error { return nil }
+        guard let error, !error.isEmpty, dismissedError != error else { return nil }
         return error
     }
 
@@ -173,10 +175,10 @@ private struct ACPChatToastBranch: View {
         Group {
             if let error = visibleError {
                 AutoDismissToast(
-                    id: "acp-error-\(controller.id)-\(error)",
+                    id: "\(toastID)-\(error)",
                     accent: appTheme.danger,
                     duration: 5,
-                    dismiss: { controller.dismissedErrorToast = error }
+                    dismiss: { onDismissError(error) }
                 ) {
                     Text(error)
                         .font(AppFonts.ui(13))
@@ -199,49 +201,33 @@ private struct ACPChatToastBranch: View {
     }
 }
 
-/// Observes the selected controller so chat-error changes re-render; status
-/// dismissal lives in the parent so switching sessions does not re-arm it.
+private struct ACPChatToastBranch: View {
+    @ObservedObject var controller: ACPChatController
+    @Binding var dismissedStatus: String?
+
+    var body: some View {
+        ChatErrorToastBranch(
+            toastID: "acp-error-\(controller.id)",
+            error: controller.errorText,
+            dismissedError: controller.dismissedErrorToast,
+            onDismissError: { controller.dismissedErrorToast = $0 },
+            dismissedStatus: $dismissedStatus
+        )
+    }
+}
+
 private struct ChatAwareToastBranch: View {
-    @Environment(\.appTheme) private var appTheme
-    @EnvironmentObject private var model: AppModel
     @ObservedObject var controller: SessionController
     @Binding var dismissedStatus: String?
 
-    private var visibleChatError: String? {
-        guard let error = controller.errorText, !error.isEmpty else { return nil }
-        if controller.dismissedErrorToast == error {
-            return nil
-        }
-        return error
-    }
-
     var body: some View {
-        Group {
-            if let error = visibleChatError {
-                AutoDismissToast(
-                    id: "chat-error-\(controller.id)-\(error)",
-                    accent: appTheme.danger,
-                    duration: 5,
-                    dismiss: { controller.dismissedErrorToast = error }
-                ) {
-                    Text(error)
-                        .font(AppFonts.ui(13))
-                        .foregroundStyle(appTheme.text)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .help(error)
-                        .contextMenu {
-                            Button("Copy Error") {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(error, forType: .string)
-                            }
-                        }
-                }
-            } else {
-                ExtensionOrStatusToast(statusCenter: model.statusCenter, dismissedStatus: $dismissedStatus)
-            }
-        }
+        ChatErrorToastBranch(
+            toastID: "chat-error-\(controller.id)",
+            error: controller.errorText,
+            dismissedError: controller.dismissedErrorToast,
+            onDismissError: { controller.dismissedErrorToast = $0 },
+            dismissedStatus: $dismissedStatus
+        )
     }
 }
 
@@ -383,38 +369,6 @@ struct PiUpdateButton: View {
     }
 }
 
-struct SessionRow: View {
-    @EnvironmentObject private var model: AppModel
-    let summary: SessionSummary
-    var showsProject = false
-    var archived = false
-    var childDisclosureExpanded: Bool? = nil
-    var childDisclosureAction: (() -> Void)? = nil
-
-    private var subtitle: String {
-        let base = "\(summary.timestamp.sidebarLabel)   \(summary.messageCount) msgs"
-        let owner = model.agent(forSessionPath: summary.filePath)
-        return showsProject || owner != nil ? "\(owner?.name ?? model.projectDisplayName(for: summary.projectPath))   ·   \(base)" : base
-    }
-
-    var body: some View {
-        SessionListRow(
-            title: summary.title,
-            subtitle: subtitle,
-            agentLook: model.agent(forSessionPath: summary.filePath)?.look,
-            selected: model.selectedController?.sessionPath == summary.filePath,
-            named: summary.named,
-            active: model.activeController(forSessionPath: summary.filePath) != nil,
-            loaded: model.loadedController(forSessionPath: summary.filePath) != nil,
-            finishedUnseen: model.finishedUnseen(forSessionPath: summary.filePath),
-            indent: archived ? 22 : (summary.isChildSession ? 42 : 22),
-            childDisclosureExpanded: childDisclosureExpanded,
-            childDisclosureAction: childDisclosureAction
-        ) { model.selectSession(summary) }
-        .contextMenu { SessionSummaryContextMenu(summary: summary) }
-    }
-}
-
 struct QuickChatContextMenu: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var controller: SessionController
@@ -442,17 +396,8 @@ struct ControllerSessionContextMenu: View {
             .disabled(controller.sessionPath == nil || controller.showsActivityIndicator)
             .help(controller.sessionPath == nil ? "Save this chat before renaming it." : "Rename chat")
         RegenerateSessionTitleButton(path: controller.sessionPath, working: controller.showsActivityIndicator)
-        Button("Reconnect") { model.reconnect(controller) }
-            .disabled(controller.isProcessActive)
         Button("Reload Chat Runtime") { model.reloadSessionRuntime(controller) }
             .disabled(!model.canReloadSessionRuntime(controller))
-        Button("Unload Chat") { model.unload(controller) }
-            .disabled(!controller.isProcessActive || controller.showsActivityIndicator)
-        Divider()
-        Button("Reload All Idle Chat Runtimes") { model.reloadAllIdleSessionRuntimes() }
-            .disabled(!model.canReloadAnyIdleSessionRuntime)
-        Button("Unload Other Idle Chats") { model.unloadOtherSessions(keeping: controller) }
-        Button("Unload All Idle Chats") { model.unloadAllIdleSessions() }
         if controller.sessionPath != nil {
             Divider()
             Button("Move to Trash…", role: .destructive) { model.requestSessionDeletion(controller) }
@@ -471,15 +416,8 @@ struct SessionSummaryContextMenu: View {
         Button("Rename…", systemImage: "pencil") { model.requestSessionRename(summary) }
             .disabled(model.activeController(forSessionPath: summary.filePath) != nil)
         RegenerateSessionTitleButton(path: summary.filePath, working: model.activeController(forSessionPath: summary.filePath) != nil)
-        Button("Reconnect") { model.reconnectSession(summary) }
         Button("Reload Chat Runtime") { model.reloadSessionRuntime(path: summary.filePath) }
             .disabled(!model.canReloadSessionRuntime(loadedController))
-        Button("Unload Chat") { model.unloadSession(path: summary.filePath) }
-        Divider()
-        Button("Reload All Idle Chat Runtimes") { model.reloadAllIdleSessionRuntimes() }
-            .disabled(!model.canReloadAnyIdleSessionRuntime)
-        Button("Unload Other Idle Chats") { model.unloadOtherSessions(keeping: model.selectedController) }
-        Button("Unload All Idle Chats") { model.unloadAllIdleSessions() }
         Divider()
         Button("Move to Trash…", role: .destructive) { model.requestSessionDeletion(summary) }
             .disabled(model.activeController(forSessionPath: summary.filePath) != nil)
@@ -501,79 +439,6 @@ private struct RegenerateSessionTitleButton: View {
     }
 }
 
-struct SessionListRow: View {
-    @Environment(\.appTheme) private var appTheme
-    let title: String
-    let subtitle: String
-    var agentLook: Look? = nil
-    let selected: Bool
-    let named: Bool
-    let active: Bool
-    let loaded: Bool
-    let finishedUnseen: Bool
-    let indent: CGFloat
-    var childDisclosureExpanded: Bool? = nil
-    var childDisclosureAction: (() -> Void)? = nil
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        ZStack(alignment: .trailing) {
-            Button(action: action) {
-                HStack(spacing: 8) {
-                    SessionStatusIndicator(active: active, selected: selected, loaded: loaded, finishedUnseen: finishedUnseen)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title)
-                            .font(AppFonts.ui(13.5, weight: named ? .semibold : .regular))
-                            .foregroundStyle(selected ? appTheme.text : appTheme.secondaryText)
-                            .lineLimit(1)
-                        HStack(spacing: 5) {
-                            if let agentLook { AgentAvatar(look: agentLook, size: 16) }
-                            Text(subtitle)
-                                .font(AppFonts.ui(11.5))
-                                .foregroundStyle(appTheme.muted)
-                        }
-                    }
-                    Spacer()
-                }
-                .padding(.leading, indent)
-                .padding(.trailing, childDisclosureAction == nil ? 10 : 34)
-                .padding(.vertical, 7)
-                .background(selected ? appTheme.brass.opacity(0.08) : (hovering ? appTheme.panel2.opacity(0.4) : Color.clear))
-                .overlay(alignment: .leading) {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 1, style: .continuous)
-                            .fill(appTheme.brass)
-                            .frame(width: 2)
-                            .padding(.vertical, 6)
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if let childDisclosureExpanded, let childDisclosureAction {
-                Button(action: childDisclosureAction) {
-                    Image(systemName: "chevron.right")
-                        .font(AppFonts.ui(13, weight: .semibold))
-                        .foregroundStyle(appTheme.secondaryText)
-                        .rotationEffect(.degrees(childDisclosureExpanded ? 90 : 0))
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .opacity(hovering ? 1 : 0)
-                .allowsHitTesting(hovering)
-                .animation(.easeInOut(duration: 0.16), value: childDisclosureExpanded)
-                .padding(.trailing, 8)
-                .help(childDisclosureExpanded ? "Hide child chats" : "Show child chats")
-                .accessibilityLabel(childDisclosureExpanded ? "Hide child chats" : "Show child chats")
-            }
-        }
-        .onHover { hovering = $0 }
-    }
-}
-
 extension String {
     func abbreviatingHomeDirectory() -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -592,45 +457,6 @@ struct EmptyState: View {
             Image(systemName: icon).font(AppFonts.ui(26)).foregroundStyle(appTheme.muted)
             Text(text).foregroundStyle(appTheme.muted).font(AppFonts.ui(14))
         }
-    }
-}
-
-struct SessionStatusIndicator: View {
-    @Environment(\.appTheme) private var appTheme
-    let active: Bool
-    let selected: Bool
-    let loaded: Bool
-    let finishedUnseen: Bool
-
-    var body: some View {
-        ZStack {
-            if active {
-                if !selected {
-                    SignalMarch(presentation: .compact)
-                        .help("Working")
-                }
-            } else if finishedUnseen {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(AppFonts.ui(10.5, weight: .semibold))
-                    .foregroundStyle(appTheme.good)
-                    .help("Finished while away")
-            } else if loaded {
-                Circle()
-                    .fill(appTheme.brass.opacity(0.86))
-                    .frame(width: 6, height: 6)
-                    .help("Runtime loaded")
-            }
-        }
-        .frame(width: 18, height: 18)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
-    }
-
-    private var accessibilityLabel: String {
-        if active { return "Working" }
-        if finishedUnseen { return "Finished while away" }
-        if loaded { return "Runtime loaded" }
-        return "Idle"
     }
 }
 

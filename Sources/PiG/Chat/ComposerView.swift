@@ -21,13 +21,10 @@ struct ComposerView: View {
     @State private var cursorEndRequest = 0
     @State private var isSubmitting = false
 
-    private let shellRadius: CGFloat = 18
-
     var body: some View {
         let slash = displayedSlashSuggestions
         let skills = (!suggestionsDismissed && slash.isEmpty) ? skillSuggestions : []
         let files = (!suggestionsDismissed && slash.isEmpty && skills.isEmpty) ? fileSuggestions : []
-        let accentFocus = model.composerFocusAccent && isFocused
         VStack(spacing: 8) {
             if let submission = controller.failedPrompt {
                 failedPromptPanel(submission)
@@ -111,14 +108,7 @@ struct ComposerView: View {
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .bottomLeading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: shellRadius, style: .continuous).fill(appTheme.panel.opacity(0.96)))
-            .overlay(
-                RoundedRectangle(cornerRadius: shellRadius, style: .continuous)
-                    .stroke(accentFocus ? appTheme.brass.opacity(0.55) : appTheme.line, lineWidth: 1)
-            )
-            .shadow(color: accentFocus ? appTheme.brass.opacity(0.12) : .clear, radius: accentFocus ? 8 : 0, y: 0)
-            .shadow(color: .black.opacity(appTheme.choice.isLight ? 0.08 : 0.3), radius: 18, y: 10)
+            .composerShell(focused: isFocused)
             ComposerToolbar(controller: controller, leading: toolbarLeading)
                 .padding(.top, -2)
         }
@@ -647,5 +637,26 @@ struct FileCompletionSuggestions: View {
             }
         }
         .shadow(color: Color.black.opacity(0.18), radius: 10, y: -2)
+    }
+}
+
+private struct ComposerShellModifier: ViewModifier {
+    @Environment(\.appTheme) private var appTheme
+    let focused: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(appTheme.panel.opacity(0.96)))
+            .overlay(shape.stroke(focused ? appTheme.brass.opacity(0.55) : appTheme.line, lineWidth: 1))
+            .shadow(color: focused ? appTheme.brass.opacity(0.12) : .clear, radius: focused ? 8 : 0, y: 0)
+            .shadow(color: .black.opacity(appTheme.choice.isLight ? 0.08 : 0.3), radius: 18, y: 10)
+    }
+}
+
+extension View {
+    func composerShell(focused: Bool) -> some View {
+        modifier(ComposerShellModifier(focused: focused))
     }
 }

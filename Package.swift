@@ -15,10 +15,7 @@ let package = Package(
         .executableTarget(
             name: "PiG",
             dependencies: [.product(name: "SwiftTerm", package: "SwiftTerm")],
-            path: "Sources/PiG",
-            linkerSettings: [
-                .unsafeFlags(["-Xlinker", "-weak_framework", "-Xlinker", "FoundationModels"])
-            ]
+            path: "Sources/PiG"
         ),
         .executableTarget(
             name: "pig-html-mcp",

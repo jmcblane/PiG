@@ -4,7 +4,6 @@ struct AgentsSettingsView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.appTheme) private var appTheme
     @State private var removalDialog: GlowDialogRequest?
-    @State private var addMenuOpen = false
 
     var body: some View {
         ScrollView {
@@ -46,37 +45,16 @@ struct AgentsSettingsView: View {
                 .font(AppFonts.heading(17))
                 .foregroundStyle(appTheme.text)
             Spacer()
-            Button("Add Agent") { addMenuOpen.toggle() }
+            Button("Add Agent") { model.requestNewAgent(fromSettings: true) }
                 .buttonStyle(GlowButtonStyle(kind: .primary))
-                .popover(isPresented: $addMenuOpen, arrowEdge: .bottom) {
-                    addMenu
-                }
         }
         .padding(.horizontal, 4)
-    }
-
-    private var addMenu: some View {
-        VStack(spacing: 0) {
-            PopoverPickerRow(title: "New Pi Agent…", icon: "person.badge.plus", checkmarkColumn: false) {
-                addMenuOpen = false
-                model.requestNewAgent(backend: .pi, fromSettings: true)
-            }
-            PopoverPickerRow(title: "New Hermes Agent…", icon: "antenna.radiowaves.left.and.right", checkmarkColumn: false) {
-                addMenuOpen = false
-                model.requestNewAgent(backend: .hermes, fromSettings: true)
-            }
-        }
-        .padding(.vertical, 6)
-        .frame(minWidth: 220)
-        .fixedSize()
-        .glowPresentationBackground()
-        .environment(\.appTheme, appTheme)
     }
 
     private func agentRow(_ agent: Agent, index: Int) -> some View {
         GlowBlockRow {
             HStack(spacing: 10) {
-                AgentAvatar(look: agent.look, size: 32)
+                AgentAvatar(icon: agent.icon, size: 32)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(agent.name)
                         .font(AppFonts.ui(13, weight: .semibold))

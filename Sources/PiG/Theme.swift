@@ -111,25 +111,15 @@ private extension ThemeRGB {
 }
 
 enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
-    case defaultTheme = "default"
-    case finderBlueGlow = "finderBlueGlow"
+    case oxocarbon = "oxocarbonGlow"
+    case finderBlue = "finderBlueGlow"
     case dusk = "dusk"
-    case oxocarbonDark = "oxocarbonDark"
-    case oxocarbonGlow = "oxocarbonGlow"
     case seoul256 = "seoul256"
-    case nord = "nord"
-    case nordGlow = "nordGlow"
-    case rosePine = "rosePine"
-    case rosePineGlow = "rosePineGlow"
-    case aura = "aura"
-    case atomOneDark = "atomOneDark"
-    case monokaiProSpectrum = "monokaiProSpectrum"
+    case nord = "nordGlow"
+    case rosePine = "rosePineGlow"
+    case tokyoNightStorm = "tokyoNightStormGlow"
     case ayuLight = "ayuLight"
     case githubLight = "githubLight"
-    case everforestDark = "everforestDark"
-    case dracula = "dracula"
-    case tokyoNightStorm = "tokyoNightStorm"
-    case tokyoNightStormGlow = "tokyoNightStormGlow"
 
     private static let storageKey = "PiG.selectedTheme"
 
@@ -137,46 +127,47 @@ enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
 
     var displayName: String {
         switch self {
-        case .defaultTheme: return "Finder Blue"
-        case .finderBlueGlow: return "Finder Blue Glow"
-        case .dusk: return "Dusk (Default)"
-        case .oxocarbonDark: return "Oxocarbon Dark"
-        case .oxocarbonGlow: return "Oxocarbon Glow"
+        case .oxocarbon: return "Oxocarbon (Default)"
+        case .finderBlue: return "Finder Blue"
+        case .dusk: return "Dusk"
         case .seoul256: return "Seoul256"
         case .nord: return "Nord"
-        case .nordGlow: return "Nord Glow"
         case .rosePine: return "Rosé Pine"
-        case .rosePineGlow: return "Rosé Pine Glow"
-        case .aura: return "Aura"
-        case .atomOneDark: return "Atom One Dark"
-        case .monokaiProSpectrum: return "Monokai Pro Spectrum"
+        case .tokyoNightStorm: return "Tokyo Night Storm"
         case .ayuLight: return "Ayu Light"
         case .githubLight: return "GitHub Light"
-        case .everforestDark: return "Everforest Dark"
-        case .dracula: return "Dracula"
-        case .tokyoNightStorm: return "Tokyo Night Storm"
-        case .tokyoNightStormGlow: return "Tokyo Night Storm Glow"
         }
     }
 
     static var stored: AppThemeChoice {
-        get { AppThemeChoice(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .dusk }
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: storageKey) else { return .oxocarbon }
+            if let choice = AppThemeChoice(rawValue: raw) { return choice }
+            switch raw {
+            case "default": return .finderBlue
+            case "oxocarbonDark": return .oxocarbon
+            case "nord": return .nord
+            case "rosePine": return .rosePine
+            case "tokyoNightStorm": return .tokyoNightStorm
+            default: return .oxocarbon
+            }
+        }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: storageKey) }
     }
 
     var isLight: Bool { palette.background.relativeLuminance > 0.179 }
 
-    /// Soft light behind the window, from the top and from the bottom-right corner.
-    /// Nil for flat themes.
-    var glow: (top: ThemeRGB, corner: ThemeRGB)? {
+    var glow: (top: ThemeRGB, corner: ThemeRGB) {
         switch self {
+        case .oxocarbon: return (palette.accent, ThemeRGB(hex: 0xbe95ff))
+        case .finderBlue: return (palette.accent, palette.good)
         case .dusk: return (palette.accent, palette.good)
-        case .finderBlueGlow: return (palette.accent, palette.good)
-        case .nordGlow: return (palette.accent, ThemeRGB(hex: 0xb48ead))
-        case .tokyoNightStormGlow: return (palette.accent, ThemeRGB(hex: 0xbb9af7))
-        case .rosePineGlow: return (ThemeRGB(hex: 0xebbcba), palette.good)
-        case .oxocarbonGlow: return (palette.accent, ThemeRGB(hex: 0xbe95ff))
-        default: return nil
+        case .seoul256: return (palette.accent, palette.warning)
+        case .nord: return (palette.accent, ThemeRGB(hex: 0xb48ead))
+        case .rosePine: return (ThemeRGB(hex: 0xebbcba), palette.good)
+        case .tokyoNightStorm: return (palette.accent, ThemeRGB(hex: 0xbb9af7))
+        case .ayuLight: return (ThemeRGB(hex: 0xf2ae49), ThemeRGB(hex: 0x399ee6))
+        case .githubLight: return (palette.accent, ThemeRGB(hex: 0x8250df))
         }
     }
 
@@ -188,38 +179,6 @@ enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
 
     private func makePalette() -> AppThemePalette {
         switch self {
-        case .defaultTheme:
-            // Keep the persisted "default" identifier so existing Default selections follow the new palette.
-            return AppThemePalette(
-                background: ThemeRGB(hex: 0x222426),
-                panel: ThemeRGB(hex: 0x292b2f),
-                panel2: ThemeRGB(hex: 0x303236),
-                line: ThemeRGB(hex: 0x43464c),
-                lineBright: ThemeRGB(hex: 0x4ca8ff),
-                text: ThemeRGB(hex: 0xeceef1),
-                secondaryText: ThemeRGB(hex: 0xb9bec5),
-                muted: ThemeRGB(hex: 0x9ca1aa),
-                accent: ThemeRGB(hex: 0x4ca8ff),
-                danger: ThemeRGB(hex: 0xff6b61),
-                warning: ThemeRGB(hex: 0xf0b24a),
-                good: ThemeRGB(hex: 0x65c88d),
-                userRow: ThemeRGB(hex: 0x303236),
-                codeText: ThemeRGB(hex: 0xa5ceff),
-                codeBackground: ThemeRGB(hex: 0x1d1f22),
-                markdown: MarkdownThemePalette(
-                    userForeground: MarkdownColor(hex: 0xeceef1),
-                    assistantForeground: MarkdownColor(hex: 0xd8dce1),
-                    strong: MarkdownColor(hex: 0xf5f6f8),
-                    emphasis: MarkdownColor(hex: 0xa5ceff),
-                    deleted: MarkdownColor(hex: 0x9ca1aa),
-                    codeBackground: MarkdownColor(hex: 0x4ca8ff, opacity: 0.12),
-                    codeBorder: MarkdownColor(hex: 0x4ca8ff, opacity: 0.26),
-                    quoteForeground: MarkdownColor(hex: 0xb9bec5),
-                    link: MarkdownColor(hex: 0x73baff),
-                    tableHeaderBackground: MarkdownColor(hex: 0x4ca8ff, opacity: 0.14),
-                    evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
-                )
-            )
         case .dusk:
             return AppThemePalette(
                 background: ThemeRGB(hex: 0x262036),
@@ -251,7 +210,7 @@ enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
                     evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
                 )
             )
-        case .finderBlueGlow:
+        case .finderBlue:
             return AppThemePalette(
                 background: ThemeRGB(hex: 0x1d2230),
                 panel: ThemeRGB(hex: 0x252b3c),
@@ -282,7 +241,7 @@ enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
                     evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
                 )
             )
-        case .nordGlow:
+        case .nord:
             return AppThemePalette(
                 background: ThemeRGB(hex: 0x272d3a),
                 panel: ThemeRGB(hex: 0x303746),
@@ -313,7 +272,7 @@ enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
                     evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
                 )
             )
-        case .tokyoNightStormGlow:
+        case .tokyoNightStorm:
             return AppThemePalette(
                 background: ThemeRGB(hex: 0x222639),
                 panel: ThemeRGB(hex: 0x2a2f46),
@@ -344,7 +303,7 @@ enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
                     evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
                 )
             )
-        case .rosePineGlow:
+        case .rosePine:
             return AppThemePalette(
                 background: ThemeRGB(hex: 0x1e1b2c),
                 panel: ThemeRGB(hex: 0x262338),
@@ -375,7 +334,7 @@ enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
                     evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
                 )
             )
-        case .oxocarbonGlow:
+        case .oxocarbon:
             return AppThemePalette(
                 background: ThemeRGB(hex: 0x15161a),
                 panel: ThemeRGB(hex: 0x1d1e23),
@@ -406,51 +365,20 @@ enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
                     evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
                 )
             )
-        case .oxocarbonDark:
-            return AppThemePalette(
-                background: ThemeRGB(hex: 0x161616),
-                panel: ThemeRGB(hex: 0x0c0c0c),
-                panel2: ThemeRGB(hex: 0x262626),
-                line: ThemeRGB(hex: 0x393939),
-                lineBright: ThemeRGB(hex: 0x78a9ff),
-                text: ThemeRGB(hex: 0xf2f4f8),
-                secondaryText: ThemeRGB(hex: 0xdde1e6),
-                muted: ThemeRGB(hex: 0xa2a9b0),
-                accent: ThemeRGB(hex: 0x78a9ff),
-                danger: ThemeRGB(hex: 0xff7eb6),
-                warning: ThemeRGB(hex: 0xf1c21b),
-                good: ThemeRGB(hex: 0x42be65),
-                userRow: ThemeRGB(hex: 0x262626),
-                codeText: ThemeRGB(hex: 0xbe95ff),
-                codeBackground: ThemeRGB(hex: 0x0c0c0c),
-                markdown: MarkdownThemePalette(
-                    userForeground: MarkdownColor(hex: 0xf2f4f8),
-                    assistantForeground: MarkdownColor(hex: 0xdde1e6),
-                    strong: MarkdownColor(hex: 0xf2f4f8),
-                    emphasis: MarkdownColor(hex: 0xbe95ff),
-                    deleted: MarkdownColor(hex: 0xa2a9b0),
-                    codeBackground: MarkdownColor(hex: 0xbe95ff, opacity: 0.12),
-                    codeBorder: MarkdownColor(hex: 0x78a9ff, opacity: 0.26),
-                    quoteForeground: MarkdownColor(hex: 0xa2a9b0),
-                    link: MarkdownColor(hex: 0x78a9ff),
-                    tableHeaderBackground: MarkdownColor(hex: 0x78a9ff, opacity: 0.14),
-                    evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
-                )
-            )
         case .seoul256:
             return AppThemePalette(
-                background: ThemeRGB(red: 0.227, green: 0.227, blue: 0.227), // #3a3a3a
-                panel: ThemeRGB(red: 0.188, green: 0.188, blue: 0.188),      // #303030
-                panel2: ThemeRGB(red: 0.306, green: 0.306, blue: 0.306),     // #4e4e4e
-                line: ThemeRGB(red: 0.384, green: 0.384, blue: 0.384),       // #626262
-                lineBright: ThemeRGB(red: 0.847, green: 0.686, blue: 0.373), // #d8af5f
-                text: ThemeRGB(red: 0.816, green: 0.816, blue: 0.816),       // #d0d0d0
+                background: ThemeRGB(red: 0.227, green: 0.227, blue: 0.227),
+                panel: ThemeRGB(red: 0.188, green: 0.188, blue: 0.188),
+                panel2: ThemeRGB(red: 0.306, green: 0.306, blue: 0.306),
+                line: ThemeRGB(red: 0.384, green: 0.384, blue: 0.384),
+                lineBright: ThemeRGB(red: 0.847, green: 0.686, blue: 0.373),
+                text: ThemeRGB(red: 0.816, green: 0.816, blue: 0.816),
                 secondaryText: ThemeRGB(red: 0.776, green: 0.776, blue: 0.776),
                 muted: ThemeRGB(red: 0.627, green: 0.627, blue: 0.627),
-                accent: ThemeRGB(red: 0.522, green: 0.678, blue: 0.831),     // #85add4
-                danger: ThemeRGB(red: 0.839, green: 0.529, blue: 0.529),     // #d68787
+                accent: ThemeRGB(red: 0.522, green: 0.678, blue: 0.831),
+                danger: ThemeRGB(red: 0.839, green: 0.529, blue: 0.529),
                 warning: ThemeRGB(hex: 0xd8af5f),
-                good: ThemeRGB(red: 0.373, green: 0.525, blue: 0.373),       // #5f865f
+                good: ThemeRGB(red: 0.373, green: 0.525, blue: 0.373),
                 userRow: ThemeRGB(red: 0.267, green: 0.267, blue: 0.267),
                 codeText: ThemeRGB(red: 0.847, green: 0.686, blue: 0.373),
                 codeBackground: ThemeRGB(red: 0.188, green: 0.188, blue: 0.188),
@@ -466,161 +394,6 @@ enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
                     link: MarkdownColor(hex: 0x85add4),
                     tableHeaderBackground: MarkdownColor(hex: 0x85add4, opacity: 0.14),
                     evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.035)
-                )
-            )
-        case .nord:
-            return AppThemePalette(
-                background: ThemeRGB(red: 0.180, green: 0.204, blue: 0.251),   // #2e3440
-                panel: ThemeRGB(red: 0.169, green: 0.188, blue: 0.231),        // #2b303b
-                panel2: ThemeRGB(red: 0.231, green: 0.259, blue: 0.322),       // #3b4252
-                line: ThemeRGB(red: 0.263, green: 0.298, blue: 0.369),         // #434c5e
-                lineBright: ThemeRGB(red: 0.369, green: 0.506, blue: 0.675),   // #5e81ac
-                text: ThemeRGB(red: 0.925, green: 0.937, blue: 0.957),         // #eceff4
-                secondaryText: ThemeRGB(red: 0.847, green: 0.871, blue: 0.914),// #d8dee9
-                muted: ThemeRGB(red: 0.482, green: 0.518, blue: 0.580),        // #7b8494
-                accent: ThemeRGB(red: 0.533, green: 0.753, blue: 0.816),       // #88c0d0
-                danger: ThemeRGB(red: 0.749, green: 0.380, blue: 0.416),       // #bf616a
-                warning: ThemeRGB(hex: 0xebcb8b),
-                good: ThemeRGB(red: 0.639, green: 0.745, blue: 0.549),         // #a3be8c
-                userRow: ThemeRGB(red: 0.231, green: 0.259, blue: 0.322),
-                codeText: ThemeRGB(red: 0.561, green: 0.737, blue: 0.733),     // #8fbcbb
-                codeBackground: ThemeRGB(red: 0.153, green: 0.173, blue: 0.212),// #272c36
-                markdown: MarkdownThemePalette(
-                    userForeground: MarkdownColor(hex: 0xeceff4),
-                    assistantForeground: MarkdownColor(hex: 0xd8dee9),
-                    strong: MarkdownColor(hex: 0xeceff4),
-                    emphasis: MarkdownColor(hex: 0xb48ead),
-                    deleted: MarkdownColor(hex: 0x7b8494),
-                    codeBackground: MarkdownColor(hex: 0x88c0d0, opacity: 0.12),
-                    codeBorder: MarkdownColor(hex: 0x88c0d0, opacity: 0.26),
-                    quoteForeground: MarkdownColor(hex: 0x9aa4b5),
-                    link: MarkdownColor(hex: 0x81a1c1),
-                    tableHeaderBackground: MarkdownColor(hex: 0x88c0d0, opacity: 0.14),
-                    evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
-                )
-            )
-        case .rosePine:
-            return AppThemePalette(
-                background: ThemeRGB(red: 0.098, green: 0.090, blue: 0.141),   // #191724
-                panel: ThemeRGB(red: 0.122, green: 0.114, blue: 0.180),        // #1f1d2e
-                panel2: ThemeRGB(red: 0.149, green: 0.137, blue: 0.227),       // #26233a
-                line: ThemeRGB(red: 0.192, green: 0.180, blue: 0.271),         // #312e45
-                lineBright: ThemeRGB(red: 0.769, green: 0.655, blue: 0.906),   // #c4a7e7
-                text: ThemeRGB(red: 0.878, green: 0.871, blue: 0.957),         // #e0def4
-                secondaryText: ThemeRGB(red: 0.784, green: 0.773, blue: 0.867),// #c8c5dd
-                muted: ThemeRGB(red: 0.431, green: 0.416, blue: 0.525),        // #6e6a86
-                accent: ThemeRGB(red: 0.769, green: 0.655, blue: 0.906),       // #c4a7e7
-                danger: ThemeRGB(red: 0.922, green: 0.435, blue: 0.573),       // #eb6f92
-                warning: ThemeRGB(hex: 0xf6c177),
-                good: ThemeRGB(red: 0.612, green: 0.812, blue: 0.847),         // #9ccfd8
-                userRow: ThemeRGB(red: 0.149, green: 0.137, blue: 0.227),
-                codeText: ThemeRGB(red: 0.965, green: 0.757, blue: 0.467),     // #f6c177
-                codeBackground: ThemeRGB(red: 0.086, green: 0.078, blue: 0.129),// #161421
-                markdown: MarkdownThemePalette(
-                    userForeground: MarkdownColor(hex: 0xe0def4),
-                    assistantForeground: MarkdownColor(hex: 0xe0def4),
-                    strong: MarkdownColor(hex: 0xe0def4),
-                    emphasis: MarkdownColor(hex: 0xebbcba),
-                    deleted: MarkdownColor(hex: 0x6e6a86),
-                    codeBackground: MarkdownColor(hex: 0xf6c177, opacity: 0.12),
-                    codeBorder: MarkdownColor(hex: 0xf6c177, opacity: 0.26),
-                    quoteForeground: MarkdownColor(hex: 0x908caa),
-                    link: MarkdownColor(hex: 0xebbcba),
-                    tableHeaderBackground: MarkdownColor(hex: 0xc4a7e7, opacity: 0.14),
-                    evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
-                )
-            )
-        case .aura:
-            return AppThemePalette(
-                background: ThemeRGB(red: 0.082, green: 0.078, blue: 0.106),   // #15141b
-                panel: ThemeRGB(red: 0.122, green: 0.114, blue: 0.169),        // #1f1d2b
-                panel2: ThemeRGB(red: 0.165, green: 0.149, blue: 0.220),       // #2a2638
-                line: ThemeRGB(red: 0.231, green: 0.200, blue: 0.302),         // #3b334d
-                lineBright: ThemeRGB(red: 0.635, green: 0.467, blue: 1.000),   // #a277ff
-                text: ThemeRGB(red: 0.929, green: 0.925, blue: 0.933),         // #edecee
-                secondaryText: ThemeRGB(red: 0.776, green: 0.765, blue: 0.808),// #c6c3ce
-                muted: ThemeRGB(red: 0.427, green: 0.427, blue: 0.486),        // #6d6d7c
-                accent: ThemeRGB(red: 0.635, green: 0.467, blue: 1.000),       // #a277ff
-                danger: ThemeRGB(red: 1.000, green: 0.404, blue: 0.404),       // #ff6767
-                warning: ThemeRGB(hex: 0xffca85),
-                good: ThemeRGB(red: 0.380, green: 1.000, blue: 0.792),         // #61ffca
-                userRow: ThemeRGB(red: 0.133, green: 0.106, blue: 0.200),      // #221b33
-                codeText: ThemeRGB(red: 1.000, green: 0.792, blue: 0.522),     // #ffca85
-                codeBackground: ThemeRGB(red: 0.067, green: 0.059, blue: 0.094),// #110f18
-                markdown: MarkdownThemePalette(
-                    userForeground: MarkdownColor(hex: 0xedecee),
-                    assistantForeground: MarkdownColor(hex: 0xedecee),
-                    strong: MarkdownColor(hex: 0xffffff),
-                    emphasis: MarkdownColor(hex: 0xa277ff),
-                    deleted: MarkdownColor(hex: 0x6d6d7c),
-                    codeBackground: MarkdownColor(hex: 0xffca85, opacity: 0.12),
-                    codeBorder: MarkdownColor(hex: 0xa277ff, opacity: 0.28),
-                    quoteForeground: MarkdownColor(hex: 0xc6c3ce),
-                    link: MarkdownColor(hex: 0x61ffca),
-                    tableHeaderBackground: MarkdownColor(hex: 0xa277ff, opacity: 0.16),
-                    evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.035)
-                )
-            )
-        case .atomOneDark:
-            return AppThemePalette(
-                background: ThemeRGB(red: 0.157, green: 0.173, blue: 0.204),   // #282c34
-                panel: ThemeRGB(red: 0.129, green: 0.145, blue: 0.169),        // #21252b
-                panel2: ThemeRGB(red: 0.173, green: 0.192, blue: 0.227),       // #2c313a
-                line: ThemeRGB(red: 0.243, green: 0.267, blue: 0.318),         // #3e4451
-                lineBright: ThemeRGB(red: 0.380, green: 0.686, blue: 0.937),   // #61afef
-                text: ThemeRGB(red: 0.784, green: 0.800, blue: 0.831),         // #c8ccd4
-                secondaryText: ThemeRGB(red: 0.671, green: 0.698, blue: 0.749),// #abb2bf
-                muted: ThemeRGB(red: 0.361, green: 0.388, blue: 0.439),        // #5c6370
-                accent: ThemeRGB(red: 0.380, green: 0.686, blue: 0.937),       // #61afef
-                danger: ThemeRGB(red: 0.878, green: 0.424, blue: 0.459),       // #e06c75
-                warning: ThemeRGB(hex: 0xe5c07b),
-                good: ThemeRGB(red: 0.596, green: 0.765, blue: 0.475),         // #98c379
-                userRow: ThemeRGB(red: 0.184, green: 0.204, blue: 0.243),      // #2f343e
-                codeText: ThemeRGB(red: 0.820, green: 0.604, blue: 0.400),     // #d19a66
-                codeBackground: ThemeRGB(red: 0.118, green: 0.133, blue: 0.153),// #1e2227
-                markdown: MarkdownThemePalette(
-                    userForeground: MarkdownColor(hex: 0xc8ccd4),
-                    assistantForeground: MarkdownColor(hex: 0xabb2bf),
-                    strong: MarkdownColor(hex: 0xd7dae0),
-                    emphasis: MarkdownColor(hex: 0xc678dd),
-                    deleted: MarkdownColor(hex: 0x5c6370),
-                    codeBackground: MarkdownColor(hex: 0xd19a66, opacity: 0.12),
-                    codeBorder: MarkdownColor(hex: 0x61afef, opacity: 0.24),
-                    quoteForeground: MarkdownColor(hex: 0x9da5b4),
-                    link: MarkdownColor(hex: 0x56b6c2),
-                    tableHeaderBackground: MarkdownColor(hex: 0x61afef, opacity: 0.14),
-                    evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
-                )
-            )
-        case .monokaiProSpectrum:
-            return AppThemePalette(
-                background: ThemeRGB(hex: 0x222222),
-                panel: ThemeRGB(hex: 0x191919),
-                panel2: ThemeRGB(hex: 0x2c2c2c),
-                line: ThemeRGB(hex: 0x3a3a3a),
-                lineBright: ThemeRGB(hex: 0x5ad4e6),
-                text: ThemeRGB(hex: 0xf7f1ff),
-                secondaryText: ThemeRGB(hex: 0xd8d2df),
-                muted: ThemeRGB(hex: 0x8f8997),
-                accent: ThemeRGB(hex: 0x5ad4e6),
-                danger: ThemeRGB(hex: 0xfc618d),
-                warning: ThemeRGB(hex: 0xfce566),
-                good: ThemeRGB(hex: 0x7bd88f),
-                userRow: ThemeRGB(hex: 0x2c2c2c),
-                codeText: ThemeRGB(hex: 0xfce566),
-                codeBackground: ThemeRGB(hex: 0x131313),
-                markdown: MarkdownThemePalette(
-                    userForeground: MarkdownColor(hex: 0xf7f1ff),
-                    assistantForeground: MarkdownColor(hex: 0xf7f1ff),
-                    strong: MarkdownColor(hex: 0xffffff),
-                    emphasis: MarkdownColor(hex: 0xfd9353),
-                    deleted: MarkdownColor(hex: 0x8f8997),
-                    codeBackground: MarkdownColor(hex: 0xfce566, opacity: 0.12),
-                    codeBorder: MarkdownColor(hex: 0xfc618d, opacity: 0.26),
-                    quoteForeground: MarkdownColor(hex: 0xd8d2df),
-                    link: MarkdownColor(hex: 0x5ad4e6),
-                    tableHeaderBackground: MarkdownColor(hex: 0xfc618d, opacity: 0.14),
-                    evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
                 )
             )
         case .ayuLight:
@@ -683,99 +456,6 @@ enum AppThemeChoice: String, CaseIterable, Identifiable, Hashable {
                     link: MarkdownColor(hex: 0x0969da),
                     tableHeaderBackground: MarkdownColor(hex: 0x0969da, opacity: 0.10),
                     evenRowBackground: MarkdownColor(hex: 0x000000, opacity: 0.025)
-                )
-            )
-        case .everforestDark:
-            return AppThemePalette(
-                background: ThemeRGB(hex: 0x2d353b),
-                panel: ThemeRGB(hex: 0x232a2e),
-                panel2: ThemeRGB(hex: 0x3d484d),
-                line: ThemeRGB(hex: 0x4f585e),
-                lineBright: ThemeRGB(hex: 0xa7c080),
-                text: ThemeRGB(hex: 0xd3c6aa),
-                secondaryText: ThemeRGB(hex: 0xc1b89f),
-                muted: ThemeRGB(hex: 0x9da9a0),
-                accent: ThemeRGB(hex: 0xa7c080),
-                danger: ThemeRGB(hex: 0xe67e80),
-                warning: ThemeRGB(hex: 0xdbbc7f),
-                good: ThemeRGB(hex: 0x83c092),
-                userRow: ThemeRGB(hex: 0x343f44),
-                codeText: ThemeRGB(hex: 0xdbbc7f),
-                codeBackground: ThemeRGB(hex: 0x232a2e),
-                markdown: MarkdownThemePalette(
-                    userForeground: MarkdownColor(hex: 0xd3c6aa),
-                    assistantForeground: MarkdownColor(hex: 0xd3c6aa),
-                    strong: MarkdownColor(hex: 0xe5d8bb),
-                    emphasis: MarkdownColor(hex: 0xd699b6),
-                    deleted: MarkdownColor(hex: 0x9da9a0),
-                    codeBackground: MarkdownColor(hex: 0xdbbc7f, opacity: 0.12),
-                    codeBorder: MarkdownColor(hex: 0xa7c080, opacity: 0.25),
-                    quoteForeground: MarkdownColor(hex: 0xa7b7a7),
-                    link: MarkdownColor(hex: 0x7fbbb3),
-                    tableHeaderBackground: MarkdownColor(hex: 0xa7c080, opacity: 0.14),
-                    evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
-                )
-            )
-        case .dracula:
-            return AppThemePalette(
-                background: ThemeRGB(hex: 0x282a36),
-                panel: ThemeRGB(hex: 0x21222c),
-                panel2: ThemeRGB(hex: 0x44475a),
-                line: ThemeRGB(hex: 0x54576b),
-                lineBright: ThemeRGB(hex: 0xbd93f9),
-                text: ThemeRGB(hex: 0xf8f8f2),
-                secondaryText: ThemeRGB(hex: 0xdbdbe3),
-                muted: ThemeRGB(hex: 0xa7aec4),
-                accent: ThemeRGB(hex: 0xbd93f9),
-                danger: ThemeRGB(hex: 0xff5555),
-                warning: ThemeRGB(hex: 0xffb86c),
-                good: ThemeRGB(hex: 0x50fa7b),
-                userRow: ThemeRGB(hex: 0x44475a),
-                codeText: ThemeRGB(hex: 0xf1fa8c),
-                codeBackground: ThemeRGB(hex: 0x21222c),
-                markdown: MarkdownThemePalette(
-                    userForeground: MarkdownColor(hex: 0xf8f8f2),
-                    assistantForeground: MarkdownColor(hex: 0xf8f8f2),
-                    strong: MarkdownColor(hex: 0xffffff),
-                    emphasis: MarkdownColor(hex: 0xff79c6),
-                    deleted: MarkdownColor(hex: 0xa7aec4),
-                    codeBackground: MarkdownColor(hex: 0xf1fa8c, opacity: 0.12),
-                    codeBorder: MarkdownColor(hex: 0xbd93f9, opacity: 0.26),
-                    quoteForeground: MarkdownColor(hex: 0xc6c9db),
-                    link: MarkdownColor(hex: 0x8be9fd),
-                    tableHeaderBackground: MarkdownColor(hex: 0xbd93f9, opacity: 0.14),
-                    evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
-                )
-            )
-        case .tokyoNightStorm:
-            return AppThemePalette(
-                background: ThemeRGB(hex: 0x24283b),
-                panel: ThemeRGB(hex: 0x1f2335),
-                panel2: ThemeRGB(hex: 0x292e42),
-                line: ThemeRGB(hex: 0x3b4261),
-                lineBright: ThemeRGB(hex: 0x7aa2f7),
-                text: ThemeRGB(hex: 0xc0caf5),
-                secondaryText: ThemeRGB(hex: 0xa9b1d6),
-                muted: ThemeRGB(hex: 0x8992b0),
-                accent: ThemeRGB(hex: 0x7aa2f7),
-                danger: ThemeRGB(hex: 0xf7768e),
-                warning: ThemeRGB(hex: 0xe0af68),
-                good: ThemeRGB(hex: 0x9ece6a),
-                userRow: ThemeRGB(hex: 0x292e42),
-                codeText: ThemeRGB(hex: 0xe0af68),
-                codeBackground: ThemeRGB(hex: 0x1b1e2d),
-                markdown: MarkdownThemePalette(
-                    userForeground: MarkdownColor(hex: 0xc0caf5),
-                    assistantForeground: MarkdownColor(hex: 0xc0caf5),
-                    strong: MarkdownColor(hex: 0xd7ddff),
-                    emphasis: MarkdownColor(hex: 0xbb9af7),
-                    deleted: MarkdownColor(hex: 0x8992b0),
-                    codeBackground: MarkdownColor(hex: 0xe0af68, opacity: 0.12),
-                    codeBorder: MarkdownColor(hex: 0x7aa2f7, opacity: 0.26),
-                    quoteForeground: MarkdownColor(hex: 0xa9b1d6),
-                    link: MarkdownColor(hex: 0x7dcfff),
-                    tableHeaderBackground: MarkdownColor(hex: 0x7aa2f7, opacity: 0.14),
-                    evenRowBackground: MarkdownColor(hex: 0xffffff, opacity: 0.03)
                 )
             )
         }
@@ -872,9 +552,7 @@ struct AppTheme: Hashable {
     var brass: Color { palette.accent.color }
     var accentForeground: Color { palette.accent.contrastingForeground }
     var dangerForeground: Color { palette.danger.contrastingForeground }
-    var toolRunning: Color {
-        choice == .monokaiProSpectrum ? ThemeRGB(hex: 0xfce566).color : palette.accent.color
-    }
+    var toolRunning: Color { palette.accent.color }
     var danger: Color { palette.danger.color }
     var warning: Color { palette.warning.color }
     var good: Color { palette.good.color }
@@ -885,7 +563,7 @@ struct AppTheme: Hashable {
 }
 
 private struct AppThemeEnvironmentKey: EnvironmentKey {
-    static let defaultValue = AppTheme(choice: .dusk)
+    static let defaultValue = AppTheme(choice: .oxocarbon)
 }
 
 extension EnvironmentValues {

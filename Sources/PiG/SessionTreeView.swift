@@ -26,7 +26,6 @@ struct SessionTreePopoverAnchor: View {
                 if showingTree && (isAgentChat || model.selectedController == nil) { model.showingSessionTree = false }
             }
             .onChange(of: model.selectedControllerID) { _, _ in model.showingSessionTree = false }
-            .onChange(of: model.selectedHermesChatID) { _, _ in model.showingSessionTree = false }
     }
 }
 

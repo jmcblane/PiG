@@ -4,11 +4,6 @@ import AppKit
 struct ModelsSettingsView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.appTheme) private var appTheme
-    @AppStorage(QuickModelSlots.key(1)) private var quickModel1 = ""
-    @AppStorage(QuickModelSlots.key(2)) private var quickModel2 = ""
-    @AppStorage(QuickModelSlots.key(3)) private var quickModel3 = ""
-    @AppStorage(QuickModelSlots.key(4)) private var quickModel4 = ""
-    @AppStorage(QuickModelSlots.key(5)) private var quickModel5 = ""
     @AppStorage(TitleGenerationExtensionsPreference.key) private var titleExtensions = ""
     @State private var agyExecutablePath = AntigravityExecutablePreference.path ?? ""
     @State private var detectedAgyPath = ACPPaths.detectedAntigravityExecutable.path
@@ -23,7 +18,6 @@ struct ModelsSettingsView: View {
         ScrollView {
             VStack(spacing: 18) {
                 newSessionsSection
-                quickModelsSection
                 antigravitySection
                 sessionNamingSection
             }
@@ -54,15 +48,12 @@ struct ModelsSettingsView: View {
                         },
                         allowsEmptySelection: true,
                         emptyLabel: "Pi default",
-                        clearLabel: "Use pi default"
+                        clearLabel: "Use pi default",
+                        thinking: $model.defaultThinkingLevel
                     )
                 }
             } else {
                 scheduleRows
-            }
-
-            GlowRow("Default thinking") {
-                GlowDropdown(selection: $model.defaultThinkingLevel, options: SessionController.thinkingLevels, label: { $0.capitalized })
             }
         }
     }
@@ -101,7 +92,8 @@ struct ModelsSettingsView: View {
                 },
                 allowsEmptySelection: true,
                 emptyLabel: "Pi default",
-                clearLabel: "Use pi default"
+                clearLabel: "Use pi default",
+                thinking: $model.scheduledWorkThinkingLevel
             )
         }
         GlowBlockRow {
@@ -116,7 +108,8 @@ struct ModelsSettingsView: View {
                 },
                 allowsEmptySelection: true,
                 emptyLabel: "Pi default",
-                clearLabel: "Use pi default"
+                clearLabel: "Use pi default",
+                thinking: $model.scheduledOffHoursThinkingLevel
             )
         }
 
@@ -128,26 +121,6 @@ struct ModelsSettingsView: View {
             }
         } else {
             ScheduleStatus(models: model.selectableNewChatModels)
-        }
-    }
-
-    private var quickModelsSection: some View {
-        GlowSection("Quick Models") {
-            ForEach(1...5, id: \.self) { slot in
-                GlowBlockRow {
-                    ModelSelectionControl(
-                        title: "⌘\(slot)",
-                        selection: quickModelBinding(slot),
-                        models: model.selectableNewChatModels,
-                        loadState: model.modelCatalogLoadState,
-                        retry: {
-                            model.reloadModelCatalog()
-                            model.refreshAntigravityCatalog()
-                        },
-                        allowsEmptySelection: true
-                    )
-                }
-            }
         }
     }
 
@@ -330,20 +303,7 @@ struct ModelsSettingsView: View {
                     }
                 }
 
-                if model.sessionNamingModelMode == .apple {
-                    let status = AppleIntelligenceNaming.status
-                    GlowBlockRow {
-                        Label(status.message, systemImage: status.isReady ? "checkmark.circle" : "exclamationmark.triangle.fill")
-                            .font(AppFonts.ui(11.5))
-                            .foregroundStyle(status.isReady ? appTheme.muted : appTheme.warning)
-                    }
-                } else {
-                    GlowRow("Naming thinking") {
-                        GlowDropdown(selection: $model.sessionNamingThinkingLevel, options: SessionController.thinkingLevels, label: { $0.capitalized })
-                    }
-
-                    GlowBlockRow { titleExtensionsEditor }
-                }
+                GlowBlockRow { titleExtensionsEditor }
             }
             .disabled(!model.automaticSessionNamingEnabled)
             .opacity(model.automaticSessionNamingEnabled ? 1 : 0.55)
@@ -390,16 +350,6 @@ struct ModelsSettingsView: View {
         } set: { isOn in
             if isOn { model.scheduledWorkWeekdays.insert(day) }
             else { model.scheduledWorkWeekdays.remove(day) }
-        }
-    }
-
-    private func quickModelBinding(_ slot: Int) -> Binding<String> {
-        switch slot {
-        case 1: return $quickModel1
-        case 2: return $quickModel2
-        case 3: return $quickModel3
-        case 4: return $quickModel4
-        default: return $quickModel5
         }
     }
 
@@ -553,8 +503,9 @@ private struct ScheduleStatus: View {
     private func row(at date: Date) -> some View {
         let activeID = DefaultModelSchedule.effectiveModelID(at: date) ?? "Not selected"
         let activeName = models.first(where: { $0.id == activeID })?.displayName ?? activeID
+        let activeThinking = DefaultModelSchedule.effectiveThinkingLevel(at: date).capitalized
         return GlowRow("Active for new chats") {
-            Text(activeName)
+            Text("\(activeName) · \(activeThinking)")
                 .font(AppFonts.ui(12.5))
                 .foregroundStyle(appTheme.secondaryText)
                 .lineLimit(1)
@@ -566,6 +517,7 @@ private struct ScheduleStatus: View {
 /// Draws no row chrome of its own; wrap it in a `GlowBlockRow` inside a `GlowSection`.
 struct ModelSelectionControl: View {
     @Environment(\.appTheme) private var appTheme
+    @EnvironmentObject private var appModel: AppModel
     let title: String
     @Binding var selection: String
     let models: [ModelInfo]
@@ -573,11 +525,11 @@ struct ModelSelectionControl: View {
     let retry: () -> Void
     var allowsEmptySelection = false
     var emptyLabel = "None"
-    var clearLabel = "Clear shortcut"
+    var clearLabel = "Clear"
+    var thinking: Binding<String>? = nil
 
     @State private var isPresented = false
     @State private var query = ""
-    @State private var pinnedIDs = PinnedModels.ids
 
     private var selectedModel: ModelInfo? { models.first { $0.id == selection } }
     private var filteredModels: [ModelInfo] {
@@ -589,12 +541,17 @@ struct ModelSelectionControl: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 Text(title)
                     .font(AppFonts.ui(13))
                     .foregroundStyle(appTheme.text)
+                    .lineLimit(1)
                 Spacer(minLength: 8)
                 trigger
+                if let thinking {
+                    GlowDropdown(selection: thinking, options: SessionController.thinkingLevels, label: { $0.capitalized })
+                        .frame(width: 96, alignment: .trailing)
+                }
             }
 
             if selection.isEmpty && !allowsEmptySelection {
@@ -611,7 +568,6 @@ struct ModelSelectionControl: View {
 
     private var trigger: some View {
         Button {
-            pinnedIDs = PinnedModels.ids
             isPresented.toggle()
         } label: {
             GlowPickerTrigger(open: isPresented) {
@@ -703,14 +659,15 @@ struct ModelSelectionControl: View {
         default:
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    let pinned = filteredModels.filter { pinnedIDs.contains($0.id) }
+                    let byID = Dictionary(uniqueKeysWithValues: filteredModels.map { ($0.id, $0) })
+                    let pinned = appModel.pinnedModelIDs.compactMap { byID[$0] }
                     if !pinned.isEmpty {
                         groupHeader("Pinned")
                         ForEach(pinned) { model in modelRow(model) }
                     }
-                    ForEach(Dictionary(grouping: filteredModels.filter { !pinnedIDs.contains($0.id) }, by: \.provider).keys.sorted(), id: \.self) { provider in
+                    ForEach(Dictionary(grouping: filteredModels.filter { !appModel.isModelPinned($0.id) }, by: \.provider).keys.sorted(), id: \.self) { provider in
                         groupHeader(providerDisplayLabel(provider))
-                        ForEach(filteredModels.filter { $0.provider == provider && !pinnedIDs.contains($0.id) }) { model in
+                        ForEach(filteredModels.filter { $0.provider == provider && !appModel.isModelPinned($0.id) }) { model in
                             modelRow(model)
                         }
                     }
@@ -738,17 +695,18 @@ struct ModelSelectionControl: View {
     }
 
     private func modelRow(_ model: ModelInfo) -> some View {
-        SettingsModelPickerRow(
+        let pinned = appModel.isModelPinned(model.id)
+        return SettingsModelPickerRow(
             model: model,
             isSelected: selection == model.id,
-            isPinned: pinnedIDs.contains(model.id),
+            isPinned: pinned,
+            shortcut: pinned ? appModel.favoriteShortcutLabel(for: model.id) : nil,
             select: {
                 selection = model.id
                 isPresented = false
             },
             togglePin: {
-                PinnedModels.toggle(model.id)
-                pinnedIDs = PinnedModels.ids
+                appModel.togglePinnedModel(model.id)
             }
         )
     }
@@ -760,6 +718,7 @@ private struct SettingsModelPickerRow: View {
     let model: ModelInfo
     let isSelected: Bool
     let isPinned: Bool
+    var shortcut: String? = nil
     let select: () -> Void
     let togglePin: () -> Void
     @State private var hovering = false
@@ -790,6 +749,13 @@ private struct SettingsModelPickerRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            if let shortcut {
+                Text(shortcut)
+                    .font(AppFonts.ui(11))
+                    .monospacedDigit()
+                    .foregroundStyle(appTheme.muted)
+            }
 
             Button(action: togglePin) {
                 Image(systemName: isPinned ? "star.fill" : "star")

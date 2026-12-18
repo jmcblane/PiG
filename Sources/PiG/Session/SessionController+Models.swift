@@ -80,7 +80,7 @@ extension SessionController {
             let fallback = (agentID != nil && ModelInfo.isAntigravityACP(id: scheduled)) ? "" : scheduled
             selectedModelID = agentConfiguration?()?.modelID ?? fallback
         }
-        if !hasExplicitThinkingSelection { thinkingLevel = agentConfiguration?()?.thinking ?? GlobalThinkingSelection.level }
+        if !hasExplicitThinkingSelection { thinkingLevel = agentConfiguration?()?.thinking ?? DefaultModelSchedule.effectiveThinkingLevel() }
     }
 
     func setModel(_ id: String) {
@@ -127,7 +127,7 @@ extension SessionController {
         }
         _ = try await client.command(["type": "set_model", "provider": model.provider, "modelId": model.modelId])
         selectedModelID = model.id
-        thinkingLevel = agentConfiguration?()?.thinking ?? GlobalThinkingSelection.level
+        thinkingLevel = agentConfiguration?()?.thinking ?? DefaultModelSchedule.effectiveThinkingLevel()
         _ = try await client.command(["type": "set_thinking_level", "level": thinkingLevel])
     }
 

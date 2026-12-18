@@ -19,7 +19,7 @@ extension AppModel {
 
     func agent(forSessionPath path: String) -> Agent? {
         guard let id = agentSessionRecords[AgentSessionStore.standardizedPath(path)],
-              let agent = agent(withID: id), agent.backend == .pi else { return nil }
+              let agent = agent(withID: id) else { return nil }
         return agent
     }
 
@@ -33,18 +33,13 @@ extension AppModel {
         prepareAgentSelection()
         selectedControllerID = nil
         selectedAgentID = agentID
-        selectedProjectPath = agent.backend == .pi ? agent.workingDirectory : nil
-        if agent.backend == .pi {
-            prepareLandingDraft()
-            Task { [weak self] in
-                let paths = self?.agentSessionRecords.filter { $0.value == agentID }.map(\.key) ?? []
-                let grouped = await SessionScanner.cachedSummaries(forPaths: paths)
-                guard let self else { return }
-                self.agentRecentSessions[agentID] = grouped.values.flatMap { $0 }
-            }
-        } else {
-            // A draft UUID becomes an indexed inbox chat only on submission.
-            hermesLandingDraftController = makeHermesController(agent: agent, chatID: UUID().uuidString)
+        selectedProjectPath = agent.workingDirectory
+        prepareLandingDraft()
+        Task { [weak self] in
+            let paths = self?.agentSessionRecords.filter { $0.value == agentID }.map(\.key) ?? []
+            let grouped = await SessionScanner.cachedSummaries(forPaths: paths)
+            guard let self else { return }
+            self.agentRecentSessions[agentID] = grouped.values.flatMap { $0 }
         }
     }
 
@@ -73,9 +68,9 @@ extension AppModel {
         }
     }
 
-    func requestNewAgent(backend: AgentBackend, fromSettings: Bool = false) {
+    func requestNewAgent(fromSettings: Bool = false) {
         agentEditorInSettings = fromSettings
-        agentEditorRequest = AgentEditorRequest(agent: .new(backend: backend), isNew: true)
+        agentEditorRequest = AgentEditorRequest(agent: .new(), isNew: true)
     }
 
     func requestEditAgent(_ agentID: String, fromSettings: Bool = false) {
@@ -84,15 +79,10 @@ extension AppModel {
         agentEditorRequest = AgentEditorRequest(agent: agent, isNew: false)
     }
 
-    func saveAgent(_ agent: Agent, hermesAPIKey: String?) {
-        if let key = hermesAPIKey, !key.isEmpty, let connection = agent.hermes {
-            do { try HermesCredentials.save(key, for: connection.credentialID) }
-            catch { statusLine = "Could not save Hermes credentials: \(error.localizedDescription)"; return }
-        }
+    func saveAgent(_ agent: Agent) {
         if let index = agents.firstIndex(where: { $0.id == agent.id }) { agents[index] = agent }
         else { agents.append(agent) }
         persistAgents()
-        // Running threads retain their cwd/configuration until reload; new landings use edits.
         if selectedControllerID == nil, selectedAgentID == agent.id { selectAgent(agent.id) }
     }
 
@@ -100,13 +90,8 @@ extension AppModel {
         syncAgentSessionRecords()
         agents.removeAll { $0.id == agentID }
         if selectedAgentID == agentID { prepareAgentSelection() }
-        // Reopening these saved sessions now uses plain controllers. Do not touch inbox/files.
         for controller in controllers.values.filter({ $0.agentID == agentID }) {
             controller.removeAgentConfiguration()
-        }
-        for controller in Array(hermesControllers.values).filter({ $0.agentID == agentID }) {
-            controller.stop()
-            hermesControllers[controller.chatID] = nil
         }
         persistAgents()
     }
@@ -122,9 +107,6 @@ extension AppModel {
 
     func clearAgentSelection() {
         selectedAgentID = nil
-        selectedHermesChatID = nil
-        hermesLandingDraftController?.stop()
-        hermesLandingDraftController = nil
     }
 
     private func persistAgents() {
@@ -132,158 +114,9 @@ extension AppModel {
         catch { statusLine = "Could not save agents: \(error.localizedDescription)" }
     }
 
-    // MARK: Hermes threads
-
-    func inboxHermesChat(for itemID: String) -> HermesChatRecord? {
-        guard itemID.hasPrefix("hermes:") else { return nil }
-        let chatID = String(itemID.dropFirst("hermes:".count))
-        return hermesChats.first { $0.id == chatID }
-    }
-
-    func inboxHermesController(for itemID: String) -> HermesChatController? {
-        inboxHermesChat(for: itemID).flatMap { hermesControllers[$0.id] }
-    }
-
-    func hermesAgent(for chat: HermesChatRecord) -> Agent? {
-        guard let agent = agent(withID: chat.agentID), agent.backend == .hermes else { return nil }
-        return agent
-    }
-
-    func recentHermesChats(forAgentID id: String, limit: Int = 5) -> [HermesChatRecord] {
-        Array(hermesChats.filter { $0.agentID == id }.sorted { $0.lastActivity > $1.lastActivity }.prefix(limit))
-    }
-
-    /// Called on submission, before any network work. The index contains no remote state.
-    func recordHermesSend(_ text: String, controller: HermesChatController) {
-        let now = Date()
-        if let index = hermesChats.firstIndex(where: { $0.id == controller.chatID }) {
-            hermesChats[index].lastActivity = now
-            if hermesChats[index].title == "Untitled", !controller.messages.contains(where: { $0.role == .user }) {
-                hermesChats[index].title = text.oneLine(max: 120)
-            }
-        } else {
-            hermesChats.append(HermesChatRecord(id: controller.chatID, agentID: controller.agentID,
-                                               title: text.oneLine(max: 120), created: now, lastActivity: now))
-        }
-        persistHermesChats()
-        appendInboxID("hermes:\(controller.chatID)")
-    }
-
-    private func persistHermesChats() {
-        do { try HermesChatStore.save(hermesChats) }
-        catch { statusLine = "Could not save Hermes chat index: \(error.localizedDescription)" }
-    }
-
-    func deleteHermesChat(_ chatID: String) {
-        guard let chat = hermesChats.first(where: { $0.id == chatID }) else { return }
-        guard hermesControllers[chatID]?.isWorking != true else {
-            statusLine = "Cannot delete a working chat. Stop or wait for it to finish."
-            return
-        }
-        do {
-            // Detach recovery before removing its local journal. Never delete remote data.
-            hermesControllers[chatID]?.stop()
-            let url = HermesCache.journalURL(chatID)
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-            }
-            let remaining = hermesChats.filter { $0.id != chatID }
-            try HermesChatStore.save(remaining)
-            hermesChats = remaining
-            hermesControllers[chatID] = nil
-            hermesUnreadChatIDs.remove(chatID)
-            removeHermesInboxItem(chatID)
-            if selectedHermesChatID == chatID { prepareAgentSelection() }
-            statusLine = "Removed local Hermes chat: \(chat.title). Remote data is unchanged."
-        } catch {
-            statusLine = "Could not delete local Hermes chat: \(error.localizedDescription)"
-        }
-    }
-
-    var selectedHermesController: HermesChatController? {
-        selectedHermesChatID.flatMap { hermesControllers[$0] }
-    }
-
-    @discardableResult
-    func createHermesChat(agentID: String) -> HermesChatController? {
-        guard let agent = agent(withID: agentID), agent.backend == .hermes else { return nil }
-        let controller = makeHermesController(agent: agent, chatID: UUID().uuidString)
-        hermesControllers[controller.chatID] = controller
-        let now = Date()
-        hermesChats.append(HermesChatRecord(id: controller.chatID, agentID: agentID, title: "Untitled", created: now, lastActivity: now))
-        persistHermesChats()
-        selectHermesChat(agentID: agentID, chatID: controller.chatID)
-        return controller
-    }
-
-    func activateHermesLandingDraft(_ controller: HermesChatController) {
-        guard hermesLandingDraftController === controller else { return }
-        hermesLandingDraftController = nil
-        hermesControllers[controller.chatID] = controller
-        selectedHermesChatID = controller.chatID
-        landingDraftText = ""
-    }
-
-    func selectHermesChat(agentID: String, chatID: String) {
-        guard let chat = hermesChats.first(where: { $0.id == chatID && $0.agentID == agentID }) else { return }
-        prepareAgentSelection()
-        selectedControllerID = nil
-        selectedAgentID = agentID
-        selectedHermesChatID = chatID
-        appendInboxID("hermes:\(chatID)")
-        hermesUnreadChatIDs.remove(chatID)
-        guard let agent = hermesAgent(for: chat) else {
-            statusLine = "This Hermes chat's agent was removed. Its local data is retained, but it cannot reconnect."
-            return
-        }
-        if hermesControllers[chatID] == nil {
-            hermesControllers[chatID] = makeHermesController(agent: agent, chatID: chatID)
-        }
-        if let controller = hermesControllers[chatID] {
-            Task { [weak self, weak controller] in
-                guard let self, let controller, self.hermesControllers[chatID] === controller,
-                      self.sessionInboxIDs.contains("hermes:\(chatID)"), self.hermesAgent(for: chat) != nil else { return }
-                await controller.load()
-            }
-        }
-    }
-
-    private func makeHermesController(agent: Agent, chatID: String) -> HermesChatController {
-        HermesChatController(agent: agent, chatID: chatID) { [weak self] event in
-            guard let self, self.hermesControllers[chatID] != nil else { return }
-            switch event {
-            case .activityChanged:
-                if self.hermesControllers[chatID]?.isWorking == true { self.appendInboxID("hermes:\(chatID)") }
-                self.objectWillChange.send()
-            case .replyFinished:
-                if let index = self.hermesChats.firstIndex(where: { $0.id == chatID }) {
-                    self.hermesChats[index].lastActivity = Date()
-                    self.persistHermesChats()
-                }
-                let selected = self.selectedHermesChatID == chatID
-                if !selected { self.hermesUnreadChatIDs.insert(chatID) }
-                if !selected || !NSApp.isActive { self.notifyHermesFinished(agent: agent, chatID: chatID) }
-                self.objectWillChange.send()
-            case .log(let text): self.statusLine = text.oneLine(max: 160)
-            }
-        }
-    }
-
-    private func notifyHermesFinished(agent: Agent, chatID: String) {
-        guard notificationsEnabled else { return }
-        let content = UNMutableNotificationContent()
-        content.title = "\(agent.name) finished"
-        content.body = hermesControllers[chatID]?.messages.last { $0.role == .assistant && $0.stopReason != "toolUse" && !$0.text.isEmpty }?.text.oneLine(max: 120) ?? "Reply ready."
-        content.sound = .default
-        content.userInfo = ["agentID": agent.id, "hermesChatID": chatID]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "PiG.hermesFinished.\(chatID).\(UUID().uuidString)", content: content, trigger: nil))
-    }
-
     func openNotification(_ info: [AnyHashable: Any]) async {
         if let acpChatID = info["acpChatID"] as? String {
             selectACPChat(acpChatID)
-        } else if let agentID = info["agentID"] as? String, let chatID = info["hermesChatID"] as? String {
-            selectHermesChat(agentID: agentID, chatID: chatID)
         } else if let path = info["sessionPath"] as? String {
             let key = AgentSessionStore.standardizedPath(path)
             if let controller = controllers.values.first(where: { $0.sessionPath.map(AgentSessionStore.standardizedPath) == key }) {

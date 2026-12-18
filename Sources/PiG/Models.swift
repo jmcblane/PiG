@@ -175,6 +175,8 @@ enum DefaultModelSchedule {
     private static let singleModelKey = "PiG.modelDefaults.singleModelID"
     private static let workModelKey = "PiG.modelDefaults.workModelID"
     private static let offHoursModelKey = "PiG.modelDefaults.offHoursModelID"
+    private static let workThinkingKey = "PiG.modelDefaults.workThinkingLevel"
+    private static let offHoursThinkingKey = "PiG.modelDefaults.offHoursThinkingLevel"
     private static let weekdaysKey = "PiG.modelDefaults.workWeekdays"
     private static let startMinutesKey = "PiG.modelDefaults.startMinutes"
     private static let endMinutesKey = "PiG.modelDefaults.endMinutes"
@@ -211,6 +213,16 @@ enum DefaultModelSchedule {
     static var offHoursModelID: String? {
         get { UserDefaults.standard.trimmedString(forKey: offHoursModelKey) }
         set { UserDefaults.standard.setTrimmedString(newValue, forKey: offHoursModelKey) }
+    }
+
+    static var workThinkingLevel: String {
+        get { UserDefaults.standard.string(forKey: workThinkingKey, default: GlobalThinkingSelection.defaultLevel) }
+        set { UserDefaults.standard.set(newValue.isEmpty ? GlobalThinkingSelection.defaultLevel : newValue, forKey: workThinkingKey) }
+    }
+
+    static var offHoursThinkingLevel: String {
+        get { UserDefaults.standard.string(forKey: offHoursThinkingKey, default: GlobalThinkingSelection.defaultLevel) }
+        set { UserDefaults.standard.set(newValue.isEmpty ? GlobalThinkingSelection.defaultLevel : newValue, forKey: offHoursThinkingKey) }
     }
 
     static var workWeekdays: Set<Int> {
@@ -250,14 +262,23 @@ enum DefaultModelSchedule {
 
     static var isValid: Bool { !workWeekdays.isEmpty && startMinutes < endMinutes }
 
+    private static func isWorkTime(at date: Date) -> Bool {
+        let calendar = scheduleCalendar
+        let minute = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+        return workWeekdays.contains(calendar.component(.weekday, from: date))
+            && minute >= startMinutes && minute < endMinutes
+    }
+
     static func effectiveModelID(at date: Date = Date()) -> String? {
         guard mode == .scheduled else { return singleModelID }
         guard isValid else { return offHoursModelID }
-        let calendar = scheduleCalendar
-        let minute = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
-        let isWorkTime = workWeekdays.contains(calendar.component(.weekday, from: date))
-            && minute >= startMinutes && minute < endMinutes
-        return isWorkTime ? workModelID : offHoursModelID
+        return isWorkTime(at: date) ? workModelID : offHoursModelID
+    }
+
+    static func effectiveThinkingLevel(at date: Date = Date()) -> String {
+        guard mode == .scheduled else { return GlobalThinkingSelection.level }
+        guard isValid else { return offHoursThinkingLevel }
+        return isWorkTime(at: date) ? workThinkingLevel : offHoursThinkingLevel
     }
 
     static func nextTransition(after date: Date = Date()) -> Date? {
@@ -287,28 +308,18 @@ enum DefaultModelSchedule {
     }
 }
 
-enum QuickModelSlots {
-    static func key(_ slot: Int) -> String { "PiG.quickModelSlot\(slot)" }
-}
-
 enum PinnedModels {
     private static let key = "PiG.pinnedModelIDs"
+    static let maxShortcuts = 9
 
     static var ids: [String] {
         get { UserDefaults.standard.stringArray(forKey: key, default: []) }
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 
-    static func isPinned(_ id: String) -> Bool { ids.contains(id) }
-
-    static func toggle(_ id: String) {
-        var list = ids
-        if let index = list.firstIndex(of: id) {
-            list.remove(at: index)
-        } else {
-            list.append(id)
-        }
-        ids = list
+    static func shortcutLabel(for id: String, in ids: [String] = ids) -> String? {
+        guard let index = ids.prefix(maxShortcuts).firstIndex(of: id) else { return nil }
+        return "⌘\(index + 1)"
     }
 }
 
@@ -326,14 +337,12 @@ enum GlobalThinkingSelection {
 enum SessionNamingModelMode: String, CaseIterable, Identifiable {
     case session
     case specific
-    case apple
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .session: return "Use chat’s model"
         case .specific: return "Specific model"
-        case .apple: return "Apple Intelligence (on-device)"
         }
     }
 }
@@ -342,7 +351,6 @@ enum SessionNamingPreference {
     private static let enabledKey = "PiG.sessionNaming.enabled"
     private static let modelKey = "PiG.sessionNaming.modelID"
     private static let modeKey = "PiG.sessionNaming.modelMode"
-    private static let thinkingKey = "PiG.sessionNaming.thinkingLevel"
 
     static var enabled: Bool {
         get { UserDefaults.standard.bool(forKey: enabledKey, default: true) }
@@ -357,41 +365,6 @@ enum SessionNamingPreference {
     static var modelID: String? {
         get { UserDefaults.standard.trimmedString(forKey: modelKey) }
         set { UserDefaults.standard.setTrimmedString(newValue, forKey: modelKey) }
-    }
-
-    static var thinkingLevel: String {
-        get { UserDefaults.standard.string(forKey: thinkingKey, default: "medium") }
-        set { UserDefaults.standard.set(newValue.isEmpty ? "medium" : newValue, forKey: thinkingKey) }
-    }
-}
-
-enum SessionRuntimePolicy: String, CaseIterable, Identifiable {
-    case hybrid = "hybrid"
-    case manual = "manual"
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .hybrid: return "Hybrid Auto-Unload"
-        case .manual: return "Manual Unload Only"
-        }
-    }
-
-    var helpText: String {
-        switch self {
-        case .hybrid:
-            return "Idle chats unload after 30 minutes, and at most 3 idle chats stay loaded. The selected chat, quick chats, and busy chats are never unloaded."
-        case .manual:
-            return "Chats stay loaded until you unload them from the Chat menu."
-        }
-    }
-
-    private static let key = "PiG.sessionRuntimePolicy"
-
-    static var stored: SessionRuntimePolicy {
-        get { UserDefaults.standard.storedEnum(forKey: key, default: .hybrid) }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: key) }
     }
 }
 

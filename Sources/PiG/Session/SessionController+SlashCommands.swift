@@ -120,14 +120,6 @@ extension SessionController {
             return await handleCloneSlash()
         case "reload":
             return await handleReloadSlash()
-        case "unload":
-            return handleUnloadSlash()
-        case "unload-others":
-            eventHandler(.unloadOthers(id))
-            addSystemNotice("Requested unload of other idle chat runtimes.")
-        case "unload-all-idle":
-            eventHandler(.unloadAllIdle)
-            addSystemNotice("Requested unload of all idle chat runtimes.")
         case "refresh":
             await performRecoveryCheck(refreshMessagesWhenIdle: true)
             await refreshSlashCommands()
@@ -403,24 +395,6 @@ extension SessionController {
 
     private var backgroundJobsNotice: String {
         "Background jobs are running. Wait for them or cancel with `/jobs cancel all`."
-    }
-
-    private func handleUnloadSlash() -> Bool {
-        guard !showsActivityIndicator else {
-            addSystemNotice("Cannot unload while the agent is working. Abort or wait for completion.")
-            return false
-        }
-        guard !hasBackgroundJobs else {
-            addSystemNotice(backgroundJobsNotice)
-            return false
-        }
-        guard isProcessActive else {
-            addSystemNotice("Chat runtime is already unloaded.")
-            return false
-        }
-        stopRPC()
-        addSystemNotice("Chat runtime unloaded. Send a message or press Reconnect to reload it.")
-        return true
     }
 
     func executeBash(_ commandText: String, excludeFromContext: Bool) async -> Bool {

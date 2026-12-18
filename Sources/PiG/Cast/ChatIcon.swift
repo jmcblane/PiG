@@ -1,18 +1,13 @@
 import SwiftUI
 import AppKit
 
-/// What a chat looks like in the cast and palette: the agent's face, a pixel folder
-/// in its project's color, or a pixel bolt for quick chats.
 enum ChatIcon: Hashable {
-    case agent(Look)
+    case agent(AgentIcon)
     case project(color: String)
     case quickChat
 
     static let quickChatColor = "#ffb703"
 
-    /// Stable color per project path: a hue from the path's hash at fixed saturation and
-    /// brightness, so projects rarely share a color. FNV-1a (`hashValue` is randomized per
-    /// launch) plus a SplitMix64 finalizer, since FNV's low bits cluster for similar paths.
     static func project(path: String) -> ChatIcon {
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in path.utf8 {
@@ -26,10 +21,9 @@ enum ChatIcon: Hashable {
         return .project(color: ThemeRGB(nsColor: NSColor(hue: hue, saturation: 0.55, brightness: 0.95, alpha: 1)).hex)
     }
 
-    /// Main color, used for the tile tint and the selection glow.
     var tint: String {
         switch self {
-        case .agent(let look): return look.shirt
+        case .agent(let icon): return icon.color
         case .project(let color): return color
         case .quickChat: return Self.quickChatColor
         }
@@ -42,8 +36,8 @@ struct ChatIconView: View {
 
     var body: some View {
         switch icon {
-        case .agent(let look):
-            AgentAvatar(look: look, size: size)
+        case .agent(let icon):
+            AgentAvatar(icon: icon, size: size)
         case .project(let color):
             tile(PixelSprite(rows: Self.folder, palette: Self.folderPalette(color)))
         case .quickChat:
@@ -107,7 +101,27 @@ struct ChatIconView: View {
     }()
 }
 
-/// Draws a character map as square pixels; `.` is transparent.
+private struct RGBA: Hashable {
+    var r: UInt8, g: UInt8, b: UInt8, a: UInt8
+
+    init(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8 = 255) { self.r = r; self.g = g; self.b = b; self.a = a }
+
+    init(_ hex: String) {
+        let v = UInt32(hex.dropFirst(), radix: 16) ?? 0
+        self.init(UInt8(v >> 16 & 255), UInt8(v >> 8 & 255), UInt8(v & 255))
+    }
+
+    private static func clamp(_ v: Double) -> UInt8 { UInt8(max(0, min(255, v.rounded()))) }
+
+    func shade(_ f: Double) -> RGBA { RGBA(Self.clamp(Double(r) * f), Self.clamp(Double(g) * f), Self.clamp(Double(b) * f), a) }
+
+    func mix(_ o: RGBA, _ t: Double) -> RGBA {
+        RGBA(Self.clamp(Double(r) + (Double(o.r) - Double(r)) * t),
+             Self.clamp(Double(g) + (Double(o.g) - Double(g)) * t),
+             Self.clamp(Double(b) + (Double(o.b) - Double(b)) * t), a)
+    }
+}
+
 private struct PixelSprite: View {
     let rows: [String]
     let palette: [Character: RGBA]

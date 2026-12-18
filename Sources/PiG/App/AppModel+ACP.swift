@@ -180,7 +180,7 @@ extension AppModel {
             projectPath: summary.cwd,
             title: summary.title,
             modelID: antigravityModels.first?.id ?? "",
-            thinkingLevel: defaultThinkingLevel,
+            thinkingLevel: DefaultModelSchedule.effectiveThinkingLevel(),
             modeID: landingACPModeID,
             isQuickChat: isQuick,
             created: updatedAt,
@@ -189,23 +189,6 @@ extension AppModel {
         acpChats.append(record)
         persistACPChats()
         selectACPChat(record.id)
-    }
-
-    func unloadACPChat(_ chatID: String) {
-        guard let controller = acpControllers[chatID] else {
-            statusLine = "Chat is not loaded."
-            return
-        }
-        guard !controller.hasLiveWork else {
-            statusLine = "Cannot unload a working chat. Abort or wait for it to finish."
-            return
-        }
-        guard controller.isProcessActive else {
-            statusLine = "Chat already unloaded."
-            return
-        }
-        controller.stopProcess()
-        statusLine = "Unloaded: \(controller.title.isEmpty ? "Untitled" : controller.title)"
     }
 
     func deleteACPChat(_ chatID: String) {
@@ -285,15 +268,6 @@ extension AppModel {
 
     // MARK: - Idle unload policy
 
-    func unloadOtherACPSessions(keepingID: String?) -> Int {
-        var count = 0
-        for (id, controller) in acpControllers where id != keepingID && controller.isProcessActive && !controller.hasLiveWork {
-            controller.stopProcess()
-            count += 1
-        }
-        return count
-    }
-
     func unloadAllIdleACPSessions(includeSelected: Bool) -> Int {
         var count = 0
         for (id, controller) in acpControllers where controller.isProcessActive && !controller.hasLiveWork {
@@ -305,7 +279,6 @@ extension AppModel {
     }
 
     func enforceACPSessionUnloadPolicy() {
-        guard sessionRuntimePolicy == .hybrid else { return }
         let now = Date()
         let candidates = acpControllers.values.filter { controller in
             controller.isProcessActive

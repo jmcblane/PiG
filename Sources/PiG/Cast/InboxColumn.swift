@@ -447,12 +447,6 @@ private struct InboxSessionItemRow: View {
                 } else {
                     ACPChatRow(chat: chat, revealedItemID: $revealedItemID)
                 }
-            } else if let chat = model.inboxHermesChat(for: itemID) {
-                if let controller = model.hermesControllers[chat.id] {
-                    LoadedHermesChatRow(chat: chat, controller: controller, revealedItemID: $revealedItemID)
-                } else {
-                    HermesChatRow(chat: chat, revealedItemID: $revealedItemID)
-                }
             } else if let controller = model.inboxController(for: itemID) {
                 InboxControllerRow(
                     itemID: itemID,
@@ -581,67 +575,6 @@ private struct InboxSummaryRow: View {
     }
 }
 
-private struct LoadedHermesChatRow: View {
-    let chat: HermesChatRecord
-    @ObservedObject var controller: HermesChatController
-    @Binding var revealedItemID: String?
-
-    var body: some View {
-        HermesChatRow(chat: chat, revealedItemID: $revealedItemID,
-                      working: controller.isWorking, loaded: controller.isLoaded,
-                      needsInput: controller.approval != nil)
-    }
-}
-
-private struct HermesChatRow: View {
-    @EnvironmentObject private var model: AppModel
-    let chat: HermesChatRecord
-    @Binding var revealedItemID: String?
-    var working = false
-    var loaded = false
-    var needsInput = false
-
-    private var itemID: String { "hermes:\(chat.id)" }
-
-    var body: some View {
-        InboxSessionListRow(
-            title: chat.title,
-            projectName: model.hermesAgent(for: chat)?.name ?? "Hermes",
-            icon: model.chatIcon(for: chat),
-            selected: model.selectedHermesChatID == chat.id,
-            working: working,
-            loaded: loaded,
-            finishedUnseen: model.hermesUnreadChatIDs.contains(chat.id),
-            needsInput: needsInput,
-            isChild: false,
-            itemID: itemID,
-            revealedItemID: $revealedItemID,
-            done: { model.markInboxItemDone(itemID) },
-            action: { model.selectHermesChat(agentID: chat.agentID, chatID: chat.id) }
-        )
-        .contextMenu {
-            Button("Done", systemImage: "checkmark") {
-                revealedItemID = nil
-                model.markInboxItemDone(itemID)
-            }
-            .disabled(working)
-            Divider()
-            Button("Move Local Chat to Trash…", systemImage: "trash", role: .destructive) {
-                let model = model
-                let chatID = chat.id
-                model.dialog = GlowDialogRequest(
-                    title: "Move local Hermes chat to Trash?",
-                    message: "\"\(chat.title)\" will be removed from PiG and its local journal moved to Trash. Remote server data is unchanged.",
-                    confirmTitle: "Move to Trash",
-                    role: .destructive,
-                    onConfirm: { _ in model.deleteHermesChat(chatID) }
-                )
-            }
-            .disabled(working)
-        }
-    }
-}
-
 private struct LoadedACPChatRow: View {
     let chat: ACPChatRecord
     @ObservedObject var controller: ACPChatController
@@ -702,12 +635,6 @@ private struct ACPChatRow: View {
                 model.markInboxItemDone(itemID)
             }
             .disabled(working)
-            if loaded {
-                Button("Unload Process", systemImage: "moon.zzz") {
-                    model.unloadACPChat(chat.id)
-                }
-                .disabled(working)
-            }
             Divider()
             Button("Remove from PiG…", systemImage: "trash", role: .destructive) {
                 let model = model

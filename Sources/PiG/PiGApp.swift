@@ -14,11 +14,6 @@ private struct ThemedRootView: View {
 struct PiGApp: App {
     @NSApplicationDelegateAdaptor(PiGAppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel()
-    @AppStorage(QuickModelSlots.key(1)) private var quickModel1 = ""
-    @AppStorage(QuickModelSlots.key(2)) private var quickModel2 = ""
-    @AppStorage(QuickModelSlots.key(3)) private var quickModel3 = ""
-    @AppStorage(QuickModelSlots.key(4)) private var quickModel4 = ""
-    @AppStorage(QuickModelSlots.key(5)) private var quickModel5 = ""
     @AppStorage(InboxColumn.visibilityKey) private var inboxVisible = true
 
     var body: some Scene {
@@ -107,19 +102,18 @@ struct PiGApp: App {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
             }
             CommandMenu("Chat") {
-                ForEach(Array(quickModels.enumerated()), id: \.offset) { slot, id in
-                    let quickModel = quickModelInfo(for: id)
-                    Button(quickModel?.name ?? "Quick Model \(slot + 1)") {
-                        applyQuickModel(id)
+                if !favoriteShortcutModelIDs.isEmpty {
+                    ForEach(Array(favoriteShortcutModelIDs.enumerated()), id: \.offset) { slot, id in
+                        let favoriteModel = favoriteModelInfo(for: id)
+                        Button(favoriteModel?.name ?? fallbackFavoriteModelName(for: id) ?? id) {
+                            applyFavoriteModel(id)
+                        }
+                        .keyboardShortcut(KeyEquivalent(Character(String(slot + 1))), modifiers: .command)
+                        .disabled(favoriteModel == nil)
                     }
-                    .keyboardShortcut(KeyEquivalent(Character(String(slot + 1))), modifiers: .command)
-                    .disabled(quickModel == nil)
+                    Divider()
                 }
-                Divider()
-                Button("Unload Other Idle Chats") {
-                    model.unloadOtherSessions(keeping: model.selectedController)
-                }
-                Button("Unload All Idle Chats") {
+                Button("Unload Idle Chats") {
                     model.unloadAllIdleSessions()
                 }
             }
@@ -142,11 +136,11 @@ struct PiGApp: App {
         }
     }
 
-    private var quickModels: [String] {
-        [quickModel1, quickModel2, quickModel3, quickModel4, quickModel5]
+    private var favoriteShortcutModelIDs: [String] {
+        Array(model.activePinnedModelIDs.prefix(PinnedModels.maxShortcuts))
     }
 
-    private func quickModelInfo(for id: String) -> ModelInfo? {
+    private func favoriteModelInfo(for id: String) -> ModelInfo? {
         guard !id.isEmpty else { return nil }
         if let acp = model.selectedACPController {
             return acp.models.first(where: { $0.id == id })
@@ -154,7 +148,11 @@ struct PiGApp: App {
         return model.activeComposerController?.models.first(where: { $0.id == id })
     }
 
-    private func applyQuickModel(_ id: String) {
+    private func fallbackFavoriteModelName(for id: String) -> String? {
+        model.selectableNewChatModels.first(where: { $0.id == id })?.name
+    }
+
+    private func applyFavoriteModel(_ id: String) {
         if let acp = model.selectedACPController {
             Task { await acp.setModel(id) }
         } else {

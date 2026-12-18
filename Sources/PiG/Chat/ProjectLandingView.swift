@@ -20,25 +20,6 @@ struct ChatTabContent: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 ACPComposerHost(controller: acp, draftState: acp.draftState)
                     .id(acp.id)
-            } else if let chatID = model.selectedHermesChatID {
-                if let hermes = model.selectedHermesController {
-                    ChatScrollView(controller: hermes, theme: theme)
-                        .id(hermes.id)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    HermesComposerHost(controller: hermes, draftState: draftState)
-                        .id(hermes.id)
-                } else {
-                    VStack(spacing: 12) {
-                        Text(model.inboxHermesChat(for: "hermes:\(chatID)")?.title ?? "Hermes chat")
-                            .font(AppFonts.heading(24, weight: .semibold))
-                        Text("This Hermes agent was removed. The local chat is retained, but cannot reconnect. Right-click it in the sidebar to delete the local data.")
-                            .font(AppFonts.ui(13.5))
-                            .foregroundStyle(appTheme.muted)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(24)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
             } else {
                 NewChatHomeView(landingDraft: model.landingDraft)
             }
@@ -102,15 +83,6 @@ private struct ACPComposerHost: View {
     }
 }
 
-private struct HermesComposerHost: View {
-    let controller: HermesChatController
-    @ObservedObject var draftState: LandingDraft
-
-    var body: some View {
-        HermesComposerView(controller: controller, draft: $draftState.text)
-    }
-}
-
 private struct NewChatHomeView: View {
     @Environment(\.appTheme) private var appTheme
     @EnvironmentObject private var model: AppModel
@@ -171,10 +143,7 @@ private struct NewChatHomeView: View {
 
     private var recentItems: [NewChatRecent] {
         if let agent = model.selectedAgent {
-            if agent.backend == .pi {
-                return model.recentSessions(forAgentID: agent.id, limit: 6).map(NewChatRecent.session)
-            }
-            return model.recentHermesChats(forAgentID: agent.id, limit: 6).map(NewChatRecent.hermes)
+            return model.recentSessions(forAgentID: agent.id, limit: 6).map(NewChatRecent.session)
         }
         guard let path = activeProjectPath else { return [] }
         let items = model.recentSessions(forProjectPath: path, limit: 6).map(NewChatRecent.session)
@@ -225,10 +194,6 @@ private struct NewChatHomeView: View {
         switch item {
         case .session(let summary):
             CompactSessionRow(summary: summary)
-        case .hermes(let chat):
-            CompactRecentRow(title: chat.title, timestamp: chat.lastActivity.sidebarLabel) {
-                model.selectHermesChat(agentID: chat.agentID, chatID: chat.id)
-            }
         case .acp(let summary):
             ACPRecentSessionRow(summary: summary) {
                 model.openACPSession(summary)
@@ -239,12 +204,9 @@ private struct NewChatHomeView: View {
     private func open(_ item: NewChatRecent) {
         switch item {
         case .session(let summary): model.selectSession(summary)
-        case .hermes(let chat): model.selectHermesChat(agentID: chat.agentID, chatID: chat.id)
         case .acp(let summary): model.openACPSession(summary)
         }
     }
-
-    // MARK: - Composer
 
     private var destinationPicker: AnyView {
         AnyView(NewChatDestinationPicker(
@@ -254,21 +216,7 @@ private struct NewChatHomeView: View {
     }
 
     @ViewBuilder private var composerSection: some View {
-        if let agent = model.selectedAgent, agent.backend == .hermes {
-            if let controller = model.hermesLandingDraftController {
-                NewChatHermesComposerHost(
-                    controller: controller,
-                    landingDraft: landingDraft,
-                    beforeSubmit: { model.activateHermesLandingDraft(controller) },
-                    toolbarLeading: destinationPicker
-                )
-                .frame(maxWidth: 760)
-            } else {
-                SignalMarchLoadingLabel(text: "Loading composer…")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 28)
-            }
-        } else if let controller = model.landingDraftController {
+        if let controller = model.landingDraftController {
             NewChatSessionComposerHost(
                 controller: controller,
                 landingDraft: landingDraft,
@@ -281,22 +229,6 @@ private struct NewChatHomeView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
         }
-    }
-}
-
-private struct NewChatHermesComposerHost: View {
-    let controller: HermesChatController
-    @ObservedObject var landingDraft: LandingDraft
-    let beforeSubmit: () -> Void
-    let toolbarLeading: AnyView
-
-    var body: some View {
-        HermesComposerView(
-            controller: controller,
-            draft: $landingDraft.text,
-            beforeSubmit: beforeSubmit,
-            toolbarLeading: toolbarLeading
-        )
     }
 }
 
@@ -322,13 +254,11 @@ private struct NewChatSessionComposerHost: View {
 
 private enum NewChatRecent: Identifiable {
     case session(SessionSummary)
-    case hermes(HermesChatRecord)
     case acp(ACPSessionSummary)
 
     var id: String {
         switch self {
         case .session(let summary): "session:\(summary.id)"
-        case .hermes(let chat): "hermes:\(chat.id)"
         case .acp(let summary): "acp:\(summary.id)"
         }
     }
@@ -336,7 +266,6 @@ private enum NewChatRecent: Identifiable {
     var title: String {
         switch self {
         case .session(let summary): summary.title
-        case .hermes(let chat): chat.title
         case .acp(let summary): summary.title
         }
     }
@@ -344,7 +273,6 @@ private enum NewChatRecent: Identifiable {
     var date: Date? {
         switch self {
         case .session(let summary): summary.timestamp
-        case .hermes(let chat): chat.lastActivity
         case .acp(let summary): summary.updatedAt
         }
     }
@@ -476,7 +404,7 @@ private struct NewChatDestinationPicker: View {
     private var label: some View {
         HStack(spacing: 6) {
             if let agent = model.selectedAgent {
-                AgentAvatar(look: agent.look, size: 14)
+                AgentAvatar(icon: agent.icon, size: 14)
                     .fixedSize()
                 labelText(agent.name)
             } else if isQuickChatSelected {
@@ -818,7 +746,7 @@ private struct DestinationAgentRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                AgentAvatar(look: agent.look, size: 20)
+                AgentAvatar(icon: agent.icon, size: 20)
                     .fixedSize()
                 Text(agent.name)
                     .font(AppFonts.ui(12.5, weight: isSelected ? .semibold : .regular))

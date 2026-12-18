@@ -13,7 +13,7 @@ struct SearchFieldSurface: ViewModifier {
             .background(appTheme.panel2, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(isFocused && model.composerFocusAccent ? appTheme.brass.opacity(0.55) : appTheme.line, lineWidth: 1)
+                    .strokeBorder(isFocused ? appTheme.brass.opacity(0.55) : appTheme.line, lineWidth: 1)
             }
     }
 }

@@ -81,7 +81,6 @@ final class PiGAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     func applicationDidBecomeActive(_ notification: Notification) {
         MainActor.assumeIsolated {
             model?.markSelectedACPChatRead()
-            model?.selectedHermesController?.syncIfIdle()
         }
     }
 
@@ -108,16 +107,12 @@ final class PiGAppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationC
     ) {
         let info = response.notification.request.content.userInfo
         let acpChatID = info["acpChatID"] as? String
-        let agentID = info["agentID"] as? String
-        let hermesChatID = info["hermesChatID"] as? String
         let controllerID = info["controllerID"] as? String
         let sessionPath = info["sessionPath"] as? String
         Task { @MainActor [weak self] in
             guard let model = self?.model else { return }
             var userInfo: [AnyHashable: Any] = [:]
             userInfo["acpChatID"] = acpChatID
-            userInfo["agentID"] = agentID
-            userInfo["hermesChatID"] = hermesChatID
             userInfo["controllerID"] = controllerID
             userInfo["sessionPath"] = sessionPath
             await model.openNotification(userInfo)

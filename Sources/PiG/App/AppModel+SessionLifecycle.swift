@@ -160,40 +160,6 @@ extension AppModel {
         }
     }
 
-    func reconnect(_ controller: SessionController) {
-        select(controller)
-        Task { [weak self] in
-            do {
-                try await controller.ensureRPC()
-                self?.enforceLoadedSessionLimit()
-            } catch {
-                self?.statusLine = error.localizedDescription
-            }
-        }
-    }
-
-    func reconnectSession(_ summary: SessionSummary) {
-        prepareToOpen(summary)
-        reconnect(controller(forSessionPath: summary.filePath) ?? makeController(for: summary))
-    }
-
-    func unload(_ controller: SessionController) {
-        if controller.isQuickChat {
-            closeQuickChat(controller)
-            return
-        }
-        guard !controller.hasLiveWork else {
-            statusLine = "Cannot unload a working chat. Abort or wait for it to finish."
-            return
-        }
-        guard controller.isProcessActive else {
-            statusLine = "Chat already unloaded."
-            return
-        }
-        controller.stopRPC()
-        statusLine = "Unloaded: \(controller.title.isEmpty ? "Untitled" : controller.title)"
-    }
-
     func closeQuickChat(_ controller: SessionController) {
         guard controller.isQuickChat else { return }
         guard !controller.hasLiveWork else {
@@ -239,14 +205,6 @@ extension AppModel {
         }
         finishedUnseenControllerIDs.remove(controller.id)
         activeControllerIDs.remove(controller.id)
-    }
-
-    func unloadSession(path: String) {
-        guard let controller = controller(forSessionPath: path) else {
-            statusLine = "Chat is not loaded."
-            return
-        }
-        unload(controller)
     }
 
 }

@@ -10,7 +10,6 @@ struct GeneralSettingsView: View {
     @AppStorage(TerminalPaneMode.buttonDefaultKey) private var terminalButtonMode = TerminalPaneMode.full
     @AppStorage(OpenInTerminalTarget.key) private var openInTerminalTarget = OpenInTerminalTarget.pig
     @AppStorage(HTMLRenderPreference.key) private var htmlRenderEnabled = true
-    @AppStorage(ResponseStreamingPreference.key) private var responseStreaming = ResponseStreamingPreference.live
 
     var body: some View {
         ScrollView {
@@ -64,18 +63,7 @@ struct GeneralSettingsView: View {
 
     private var sessionsSection: some View {
         GlowSection("Chats") {
-            GlowRow("Runtime") {
-                GlowSegmented(selection: $model.sessionRuntimePolicy, options: SessionRuntimePolicy.allCases, label: { $0.displayName })
-            }
-            .help(model.sessionRuntimePolicy.helpText)
-
-            GlowRow("Response streaming") {
-                GlowSegmented(selection: $responseStreaming, options: ResponseStreamingPreference.allCases, label: { $0.displayName })
-            }
-            .help("Finished paragraphs shows each paragraph, list item, or code block once it is complete.")
-
             SettingsToggleRow(title: "Show thinking traces", isOn: $model.showThinkingTraces)
-            SettingsToggleRow(title: "Accent composer on focus", isOn: $model.composerFocusAccent)
             SettingsToggleRow(
                 title: "Interactive HTML in replies",
                 subtitle: "Lets the agent add small interactive controls to chat. Applies to chats started after you change it.",
@@ -129,6 +117,13 @@ struct GeneralSettingsView: View {
     private var notificationsSection: some View {
         GlowSection("Notifications") {
             SettingsToggleRow(title: "Enable notifications", isOn: $model.notificationsEnabled)
+                .onChange(of: model.notificationsEnabled) { wasEnabled, isEnabled in
+                    guard !wasEnabled && isEnabled else { return }
+                    Task {
+                        await model.sendTestNotification()
+                        await refreshNotificationStatus()
+                    }
+                }
             if notificationsDenied {
                 GlowBlockRow {
                     HStack {
@@ -144,13 +139,6 @@ struct GeneralSettingsView: View {
                         .buttonStyle(GlowButtonStyle())
                     }
                 }
-            }
-            GlowBlockRow {
-                Button("Send test notification in 10 seconds") {
-                    model.scheduleTestNotification()
-                }
-                .buttonStyle(GlowButtonStyle())
-                .disabled(!model.notificationsEnabled)
             }
         }
     }

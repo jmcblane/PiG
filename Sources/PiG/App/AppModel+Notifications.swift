@@ -3,34 +3,26 @@ import SwiftUI
 @preconcurrency import UserNotifications
 
 extension AppModel {
-    func scheduleTestNotification(delay: TimeInterval = 10) {
-        guard notificationsEnabled else {
-            statusLine = "Notifications are disabled."
-            return
-        }
+    func sendTestNotification() async {
+        guard notificationsEnabled else { return }
         let content = UNMutableNotificationContent()
-        content.title = "PiG notification test"
+        content.title = "PiG notifications enabled"
         content.body = "Notifications are working."
         content.sound = .default
         let request = UNNotificationRequest(
             identifier: "PiG.testNotification.\(UUID().uuidString)",
             content: content,
-            trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, delay), repeats: false)
+            trigger: nil
         )
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
-            if let error {
-                Task { @MainActor in self.statusLine = "Notification error: \(error.localizedDescription)" }
-                return
-            }
+        do {
+            let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
             guard granted else {
-                Task { @MainActor in self.statusLine = "Notifications are not allowed in System Settings." }
+                statusLine = "Notifications are not allowed in System Settings."
                 return
             }
-            UNUserNotificationCenter.current().add(request) { error in
-                Task { @MainActor in
-                    self.statusLine = error.map { "Notification error: \($0.localizedDescription)" } ?? "Test notification scheduled."
-                }
-            }
+            try await UNUserNotificationCenter.current().add(request)
+        } catch {
+            statusLine = "Notification error: \(error.localizedDescription)"
         }
     }
 

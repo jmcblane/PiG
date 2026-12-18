@@ -83,26 +83,6 @@ enum HTMLRenderPreference {
     }
 }
 
-enum ResponseStreamingPreference: String, CaseIterable, Identifiable {
-    case live
-    case paragraphs
-
-    static let key = "PiG.responseStreaming"
-
-    static var current: ResponseStreamingPreference {
-        ResponseStreamingPreference(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .live
-    }
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .live: return "Live"
-        case .paragraphs: return "Finished paragraphs"
-        }
-    }
-}
-
 enum TitleGenerationExtensionsPreference {
     static let key = "PiG.sessionNaming.titleExtensions"
 
@@ -118,7 +98,7 @@ enum TitleGenerationExtensionsPreference {
 enum SessionInboxStore {
     private static let key = "PiG.sidebar.sessionInbox"
     private static func isPersistent(_ id: String) -> Bool {
-        id.hasPrefix("session:") || id.hasPrefix("hermes:") || id.hasPrefix("acp:")
+        id.hasPrefix("session:") || id.hasPrefix("acp:")
     }
 
     static var ids: [String] {
@@ -153,15 +133,6 @@ enum ThinkingTracePreference {
 
     static var enabled: Bool {
         get { UserDefaults.standard.bool(forKey: key, default: false) }
-        set { UserDefaults.standard.set(newValue, forKey: key) }
-    }
-}
-
-enum ComposerFocusAccentPreference {
-    private static let key = "PiG.composer.focusAccent"
-
-    static var enabled: Bool {
-        get { UserDefaults.standard.bool(forKey: key, default: true) }
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 }

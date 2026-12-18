@@ -1,138 +1,72 @@
 import Foundation
 
-/// Appearance of a pixel person. Colors are hex strings ("#rrggbb").
-/// Same shape as PiAgents' `Look`, so imported agents keep their appearance.
-struct Look: Codable, Hashable {
-    enum Hair: String, Codable, CaseIterable {
-        case short, pigtails, long, bun, curly, ponytail, spiky, pompadour
+struct AgentIcon: Codable, Hashable {
+    var symbol: String
+    var color: String
 
-        init(from decoder: Decoder) throws {
-            let raw = try decoder.singleValueContainer().decode(String.self)
-            switch raw {
-            case "bob": self = .pigtails
-            case "buzz": self = .pompadour
-            default:
-                guard let value = Self(rawValue: raw) else {
-                    throw DecodingError.dataCorrupted(
-                        DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Unknown hair style: \(raw)")
-                    )
-                }
-                self = value
-            }
-        }
-    }
-    enum Top: String, Codable, CaseIterable { case tee, collar, hoodie, dress }
-    enum Accessory: String, Codable, CaseIterable { case none, glasses, beard }
+    static let colors = [
+        "#78a9ff", "#3a86ff", "#3ddbd9", "#2a9d8f",
+        "#42be65", "#8ab17d", "#ffb703", "#f4a261",
+        "#e76f51", "#ef476f", "#be95ff", "#9b5de5"
+    ]
 
-    var skin: String
-    var hair: String
-    var shirt: String
-    var pants: String
-    var shoes: String
-    var hairStyle: Hair
-    var top: Top
-    var accessory: Accessory
-    var accentColor: String
-    var tie: String?
-    var happy: Bool
+    static let symbols = [
+        "sparkles", "wand.and.stars", "brain.head.profile", "cpu", "atom", "bolt.fill",
+        "terminal.fill", "chevron.left.forwardslash.chevron.right", "hammer.fill", "wrench.and.screwdriver.fill",
+        "gearshape.fill", "ladybug.fill", "ant.fill", "testtube.2", "shippingbox.fill", "cube.fill",
+        "magnifyingglass", "book.fill", "books.vertical.fill", "doc.text.fill", "pencil.and.outline",
+        "text.bubble.fill", "lightbulb.fill", "graduationcap.fill",
+        "shield.fill", "lock.fill", "key.fill", "network", "globe", "server.rack",
+        "cylinder.split.1x2.fill", "chart.bar.fill", "waveform.path.ecg", "gauge.with.dots.needle.67percent",
+        "checklist", "calendar", "clock.fill", "paperplane.fill", "megaphone.fill",
+        "paintbrush.fill", "eyedropper.halffull", "camera.fill", "music.note",
+        "flame.fill", "leaf.fill", "star.fill", "crown.fill", "pawprint.fill"
+    ]
 
-    static let skins = ["#fbd9bf", "#f1c09a", "#dca47a", "#b77b52", "#8d5a3b", "#5e3b26"]
-    static let hairs = ["#2b1d14", "#4a2c1a", "#7a4424", "#b5652f", "#d9a441", "#efe0b9", "#1c1a22", "#a33b2e", "#6d4c9e", "#3f7fbf", "#e27aa6", "#9aa3ad"]
-    static let shirts = ["#e76f51", "#3a86ff", "#2a9d8f", "#9b5de5", "#f4a261", "#06a77d", "#ef476f", "#457b9d", "#ffb703", "#8ab17d", "#5c5f7a", "#d6d2c4"]
-    static let pantsColors = ["#2c3e50", "#34495e", "#5d4037", "#1f2a44", "#4a4a4a", "#6b5b3e", "#3d5a80", "#7a6f5a"]
-    static let shoeColors = ["#2d2d2d", "#5b3a29", "#e8e4dc", "#7a1f1f", "#2f4a6d"]
-    static let accents = ["#e76f51", "#3a86ff", "#ffb703", "#06a77d", "#ef476f", "#9b5de5", "#2a2a36"]
-
-    static func random() -> Look {
-        let accessories: [Accessory] = [.none, .none, .none, .glasses, .glasses, .beard]
-        let tops: [Top] = [.tee, .tee, .collar, .hoodie, .dress]
-        return Look(
-            skin: skins.randomElement()!, hair: hairs.randomElement()!,
-            shirt: shirts.randomElement()!, pants: pantsColors.randomElement()!,
-            shoes: shoeColors.randomElement()!, hairStyle: Hair.allCases.randomElement()!,
-            top: tops.randomElement()!, accessory: accessories.randomElement()!,
-            accentColor: accents.randomElement()!, tie: nil, happy: Bool.random()
-        )
+    static func random() -> AgentIcon {
+        AgentIcon(symbol: symbols.randomElement()!, color: colors.randomElement()!)
     }
 }
 
-enum AgentBackend: String, Codable, CaseIterable {
-    case pi
-    case hermes
+private struct LegacyLook: Decodable {
+    let shirt: String?
 }
 
-/// Where a Hermes agent lives. The API key is stored separately under `credentialID`
-/// (see `HermesCredentials`), never in agents.json.
-struct HermesConnection: Codable, Hashable {
-    var host: String
-    var profile: String
-    var port: Int
-    var credentialID: String
-
-    init(host: String = "", profile: String = "", port: Int = 8642, credentialID: String = UUID().uuidString) {
-        self.host = host
-        self.profile = profile
-        self.port = port
-        self.credentialID = credentialID
-    }
-}
-
-/// A launch configuration and identity for any number of ordinary chats.
 struct Agent: Codable, Hashable, Identifiable {
     var id: String
     var name: String
     var role: String
-    var look: Look
-    var backend: AgentBackend
-
-    // Pi
-    /// Project folder. nil uses PiG's Quick Chats folder, with saved sessions.
+    var icon: AgentIcon
     var projectPath: String?
-    /// "provider/modelId". Pi: nil means PiG's default model. Hermes: nil means the server default.
     var modelID: String?
-    /// Pi thinking level; nil means PiG's default. Unused for Hermes.
     var thinking: String?
-    /// Absolute SKILL.md paths. Their contents are appended to the system prompt.
     var skills: [String]
-    /// nil: pi's default extensions. Non-nil: launch with `--no-extensions` and load only these
-    /// (absolute file/package paths or `builtin:<name>`).
     var extensions: [String]?
-
-    // Hermes
-    var hermes: HermesConnection?
-    /// Whether collapsed tool history is shown in Hermes chats. Defaults to true.
-    var showToolCalls: Bool
 
     init(
         id: String = String(UUID().uuidString.prefix(8)).lowercased(),
         name: String,
         role: String,
-        look: Look = .random(),
-        backend: AgentBackend = .pi,
+        icon: AgentIcon = .random(),
         projectPath: String? = nil,
         modelID: String? = nil,
         thinking: String? = nil,
         skills: [String] = [],
-        extensions: [String]? = nil,
-        hermes: HermesConnection? = nil,
-        showToolCalls: Bool = true
+        extensions: [String]? = nil
     ) {
         self.id = id
         self.name = name
         self.role = role
-        self.look = look
-        self.backend = backend
+        self.icon = icon
         self.projectPath = projectPath
         self.modelID = modelID
         self.thinking = thinking
         self.skills = skills
         self.extensions = extensions
-        self.hermes = hermes
-        self.showToolCalls = showToolCalls
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, role, look, backend, projectPath, modelID, thinking, skills, extensions, hermes, showToolCalls
+        case id, name, role, icon, look, projectPath, modelID, thinking, skills, extensions
     }
 
     init(from decoder: Decoder) throws {
@@ -140,23 +74,37 @@ struct Agent: Codable, Hashable, Identifiable {
         id = try c.decode(String.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
         role = try c.decodeIfPresent(String.self, forKey: .role) ?? ""
-        look = try c.decodeIfPresent(Look.self, forKey: .look) ?? .random()
-        backend = try c.decodeIfPresent(AgentBackend.self, forKey: .backend) ?? .pi
+        if let decoded = try c.decodeIfPresent(AgentIcon.self, forKey: .icon) {
+            icon = decoded
+        } else if let legacy = try? c.decodeIfPresent(LegacyLook.self, forKey: .look),
+                  let color = legacy.shirt?.nonEmptyTrimmed {
+            icon = AgentIcon(symbol: "sparkles", color: color)
+        } else {
+            icon = .random()
+        }
         projectPath = try c.decodeIfPresent(String.self, forKey: .projectPath)
         modelID = try c.decodeIfPresent(String.self, forKey: .modelID)
         thinking = try c.decodeIfPresent(String.self, forKey: .thinking)
         skills = try c.decodeIfPresent([String].self, forKey: .skills) ?? []
         extensions = try c.decodeIfPresent([String].self, forKey: .extensions)
-        hermes = try c.decodeIfPresent(HermesConnection.self, forKey: .hermes)
-        showToolCalls = try c.decodeIfPresent(Bool.self, forKey: .showToolCalls) ?? true
     }
 
-    /// Working directory for pi agents.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(role, forKey: .role)
+        try c.encode(icon, forKey: .icon)
+        try c.encodeIfPresent(projectPath, forKey: .projectPath)
+        try c.encodeIfPresent(modelID, forKey: .modelID)
+        try c.encodeIfPresent(thinking, forKey: .thinking)
+        try c.encode(skills, forKey: .skills)
+        try c.encodeIfPresent(extensions, forKey: .extensions)
+    }
+
     var workingDirectory: String { projectPath ?? PiPaths.quickChatsProject.path }
 
-    /// Short location label: folder name, "Quick Chats", or the Hermes host.
     var placeLabel: String {
-        if backend == .hermes { return hermes?.host ?? "Hermes" }
         guard let projectPath else { return "Quick Chats" }
         return URL(fileURLWithPath: projectPath).lastPathComponent
     }
@@ -164,19 +112,27 @@ struct Agent: Codable, Hashable, Identifiable {
     static let names = ["Ada", "Bea", "Cal", "Dex", "Eve", "Fitz", "Gus", "Ivy", "Jax", "Kit", "Lou", "Moe", "Nia", "Oli", "Pip", "Quinn", "Rex", "Sol", "Tess", "Uma",
                         "Vic", "Wes", "Yuki", "Zed", "Mabel", "Arlo", "Hazel", "Otto", "Ruby", "Iris", "Milo", "June", "Ezra", "Nora", "Bram", "Cleo", "Elsie", "Flo"]
 
-    static func new(backend: AgentBackend = .pi) -> Agent {
-        Agent(name: names.randomElement()!, role: "Assistant", backend: backend,
-              hermes: backend == .hermes ? HermesConnection() : nil)
+    static func new() -> Agent {
+        Agent(name: names.randomElement()!, role: "Assistant")
     }
 }
 
 extension PiPaths {
     static let agentsFile = appSupport.appendingPathComponent("agents.json")
-    /// Owner-only (0600) JSON map of credentialID → Hermes API key.
-    static let hermesAuthFile = appSupport.appendingPathComponent("hermes-auth.json")
-    /// Hermes transcript caches, run journals, and model catalogs.
-    static let hermesCacheDirectory = appSupport.appendingPathComponent("Hermes", isDirectory: true)
     static let agentSessionsFile = appSupport.appendingPathComponent("agent-sessions.json")
+}
+
+private struct StoredAgentEntry: Decodable {
+    let backend: String?
+    let agent: Agent?
+
+    private enum CodingKeys: String, CodingKey { case backend }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        backend = try c.decodeIfPresent(String.self, forKey: .backend)
+        agent = backend == "hermes" ? nil : try Agent(from: decoder)
+    }
 }
 
 enum AgentStore {
@@ -184,7 +140,7 @@ enum AgentStore {
         guard let data = try? Data(contentsOf: PiPaths.agentsFile) else { return [] }
         let decoder = JSONDecoder()
         do {
-            return try decoder.decode([Agent].self, from: data)
+            return try decoder.decode([StoredAgentEntry].self, from: data).compactMap(\.agent)
         } catch {
             NSLog("PiG: could not decode agents.json: \(error)")
             return []

@@ -1,26 +1,15 @@
 import SwiftUI
 import AppKit
 
-/// Sheet for creating or editing an agent. The backend is fixed once the agent exists.
 struct AgentEditorView: View {
     @Environment(\.appTheme) private var appTheme
     @EnvironmentObject private var model: AppModel
     let isNew: Bool
     @State private var agent: Agent
-    @State private var apiKey = ""
     @State private var skillCatalog: [SkillOption] = []
     @State private var extensionCatalog: [PiResourceItem] = []
     @State private var extensionCatalogState: CatalogState = .loading
-    /// Custom extension list kept while "pi defaults" is chosen, so toggling back restores it.
     @State private var stashedCustomExtensions: [String] = []
-    @State private var probe: ProbeState = .idle
-    @State private var discoveredModels: [String] = []
-    @FocusState private var focusedField: FocusedField?
-
-    private enum FocusedField: Hashable {
-        case port
-        case apiKey
-    }
 
     private struct SkillOption: Identifiable, Hashable {
         var id: String { path }
@@ -34,18 +23,9 @@ struct AgentEditorView: View {
         case failed(String)
     }
 
-    private enum ProbeState: Equatable {
-        case idle
-        case checking
-        case success(Int)
-        case failure(String)
-    }
-
     init(request: AgentEditorRequest) {
-        var agent = request.agent
-        if agent.backend == .hermes, agent.hermes == nil { agent.hermes = HermesConnection() }
-        _agent = State(initialValue: agent)
-        _stashedCustomExtensions = State(initialValue: agent.extensions ?? [])
+        _agent = State(initialValue: request.agent)
+        _stashedCustomExtensions = State(initialValue: request.agent.extensions ?? [])
         isNew = request.isNew
     }
 
@@ -65,7 +45,6 @@ struct AgentEditorView: View {
         .background(GlowPanelFill())
         .glowPresentationBackground()
         .task {
-            guard agent.backend == .pi else { return }
             skillCatalog = Self.scanSkills()
             await loadExtensionCatalog()
         }
@@ -74,15 +53,10 @@ struct AgentEditorView: View {
     private var sections: some View {
         VStack(spacing: 18) {
             personaSection
-            lookSection
-            switch agent.backend {
-            case .pi:
-                piWorkspaceSection
-                skillsSection
-                extensionsSection
-            case .hermes:
-                hermesSection
-            }
+            iconSection
+            piWorkspaceSection
+            skillsSection
+            extensionsSection
         }
         .font(AppFonts.ui(13))
         .foregroundStyle(appTheme.text)
@@ -98,25 +72,21 @@ struct AgentEditorView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            AgentAvatar(look: agent.look, size: 34)
+            AgentAvatar(icon: agent.icon, size: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(AppFonts.heading(18, weight: .semibold))
                     .foregroundStyle(appTheme.text)
                     .lineLimit(1)
-                Text(agent.backend == .pi ? "Pi agent · runs locally" : "Hermes agent · runs on a remote server")
-                    .font(AppFonts.ui(12))
-                    .foregroundStyle(appTheme.muted)
             }
             Spacer()
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
-        .help("The backend can’t be changed after the agent is created.")
     }
 
     private var title: String {
-        if isNew { return agent.backend == .pi ? "New Pi Agent" : "New Hermes Agent" }
+        if isNew { return "New Agent" }
         return "Edit \(agent.name.nonEmptyTrimmed ?? "Agent")"
     }
 
@@ -142,11 +112,6 @@ struct AgentEditorView: View {
 
     private var validationProblem: String? {
         if agent.name.nonEmptyTrimmed == nil { return "Enter a name." }
-        if agent.backend == .hermes {
-            guard let hermes = agent.hermes else { return "Missing Hermes connection." }
-            if hermes.host.nonEmptyTrimmed == nil { return "Enter a host." }
-            if !(1...65535).contains(hermes.port) { return "Enter a port between 1 and 65535." }
-        }
         return nil
     }
 
@@ -154,13 +119,7 @@ struct AgentEditorView: View {
         var saved = agent
         saved.name = agent.name.trimmingCharacters(in: .whitespacesAndNewlines)
         saved.role = agent.role.trimmingCharacters(in: .whitespacesAndNewlines)
-        if var hermes = saved.hermes {
-            hermes.host = hermes.host.trimmingCharacters(in: .whitespacesAndNewlines)
-            hermes.profile = hermes.profile.trimmingCharacters(in: .whitespacesAndNewlines)
-            saved.hermes = hermes
-        }
-        let key = saved.backend == .hermes ? apiKey.nonEmptyTrimmed : nil
-        model.saveAgent(saved, hermesAPIKey: key)
+        model.saveAgent(saved)
         model.agentEditorRequest = nil
     }
 
@@ -179,77 +138,62 @@ struct AgentEditorView: View {
         }
     }
 
-    private var lookSection: some View {
-        GlowSection("Look") {
+    private var iconSection: some View {
+        GlowSection("Icon") {
             GlowBlockRow {
-                HStack(alignment: .top, spacing: 18) {
-                    VStack(spacing: 8) {
-                        AgentPortrait(look: agent.look, scale: 2)
-                        Button {
-                            agent.look = .random()
-                        } label: {
-                            Label("Shuffle", systemImage: "shuffle")
+                HStack(spacing: 12) {
+                    AgentAvatar(icon: agent.icon, size: 36)
+                    HStack(spacing: 5) {
+                        ForEach(AgentIcon.colors, id: \.self) { hex in
+                            let selected = agent.icon.color.lowercased() == hex.lowercased()
+                            Button {
+                                agent.icon.color = hex
+                            } label: {
+                                Circle()
+                                    .fill(Color(hexString: hex))
+                                    .frame(width: 17, height: 17)
+                                    .overlay(Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 1))
+                                    .padding(2)
+                                    .overlay(Circle().strokeBorder(selected ? appTheme.brass : Color.clear, lineWidth: 2))
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Color \(hex)")
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
-                        .buttonStyle(GlowButtonStyle(kind: .secondary))
                     }
-                    lookControls
-                }
-            }
-            swatches("Skin", Look.skins, $agent.look.skin)
-            swatches("Hair color", Look.hairs, $agent.look.hair)
-            swatches(agent.look.top == .dress ? "Dress" : "Shirt", Look.shirts, $agent.look.shirt)
-            swatches("Pants", Look.pantsColors, $agent.look.pants)
-            swatches("Shoes", Look.shoeColors, $agent.look.shoes)
-            swatches("Glasses", Look.accents, $agent.look.accentColor)
-        }
-    }
-
-    private var lookControls: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            labeledControl("Hair") {
-                GlowDropdown(selection: $agent.look.hairStyle, options: Look.Hair.allCases, label: { $0.rawValue.capitalized })
-            }
-            labeledControl("Top") {
-                GlowSegmented(selection: $agent.look.top, options: Look.Top.allCases, label: { $0.rawValue.capitalized })
-            }
-            labeledControl("Accessory") {
-                GlowSegmented(selection: $agent.look.accessory, options: Look.Accessory.allCases, label: { $0.rawValue.capitalized })
-            }
-            Toggle(isOn: $agent.look.happy) {
-                Text("Smiling")
-            }
-            .toggleStyle(.glow)
-        }
-    }
-
-    private func labeledControl<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack(spacing: 12) {
-            Text(title)
-            Spacer(minLength: 8)
-            control()
-        }
-    }
-
-    private func swatches(_ label: String, _ palette: [String], _ selection: Binding<String>) -> some View {
-        GlowRow(label) {
-            HStack(spacing: 4) {
-                ForEach(palette, id: \.self) { hex in
-                    let selected = selection.wrappedValue.lowercased() == hex.lowercased()
+                    Spacer(minLength: 8)
                     Button {
-                        selection.wrappedValue = hex
+                        agent.icon = .random()
                     } label: {
-                        Circle()
-                            .fill(Color(lookHex: hex))
-                            .frame(width: 16, height: 16)
-                            .overlay(Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 1))
-                            .padding(2)
-                            .overlay(Circle().strokeBorder(selected ? appTheme.brass : Color.clear, lineWidth: 2))
-                            .contentShape(Circle())
+                        Label("Shuffle", systemImage: "shuffle")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(label) \(hex)")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .buttonStyle(GlowButtonStyle(kind: .secondary))
                 }
+            }
+            GlowBlockRow {
+                let tint = Color(hexString: agent.icon.color)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 6)], spacing: 6) {
+                    ForEach(AgentIcon.symbols, id: \.self) { symbol in
+                        let selected = agent.icon.symbol == symbol
+                        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        Button {
+                            agent.icon.symbol = symbol
+                        } label: {
+                            Image(systemName: symbol)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(selected ? tint : appTheme.secondaryText)
+                                .frame(width: 34, height: 34)
+                                .background(shape.fill(selected ? tint.opacity(0.18) : appTheme.panel2.opacity(0.6)))
+                                .overlay(shape.strokeBorder(selected ? tint.opacity(0.6) : appTheme.line.opacity(0.6), lineWidth: 1))
+                                .contentShape(shape)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(symbol)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 2)
             }
         }
     }
@@ -456,116 +400,6 @@ struct AgentEditorView: View {
             return SkillOption(name: dir.lastPathComponent, path: file.standardizedFileURL.path)
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    // MARK: Hermes
-
-    private var hermesSection: some View {
-        GlowSection("Hermes Connection", footer: "PiG reaches the server over an SSH tunnel. Check Connection discovers the server’s models without starting a turn.") {
-            GlowRow("Host") {
-                GlowTextField("SSH alias or user@host", text: hermesBinding.host)
-                    .frame(width: 320)
-            }
-            GlowRow("Profile") {
-                GlowTextField("default", text: hermesBinding.profile)
-                    .frame(width: 320)
-            }
-            GlowRow("Port") {
-                fieldChrome(
-                    TextField("Port", value: hermesBinding.port, format: .number.grouping(.never), prompt: Text("8642")),
-                    .port
-                )
-            }
-            GlowRow("API key") {
-                fieldChrome(
-                    SecureField("API key", text: $apiKey, prompt: Text(isNew ? "API key" : "Leave blank to keep the saved key")),
-                    .apiKey
-                )
-            }
-            GlowBlockRow {
-                HStack(spacing: 10) {
-                    Button("Check Connection", action: checkConnection)
-                        .buttonStyle(GlowButtonStyle(kind: .secondary))
-                        .disabled(probe == .checking || agent.hermes?.host.nonEmptyTrimmed == nil)
-                    probeStatus
-                    Spacer(minLength: 0)
-                }
-            }
-            GlowRow("Default model") {
-                GlowDropdown(
-                    selection: $agent.modelID,
-                    options: [String?.none] + hermesModelOptions.map { String?.some($0) },
-                    label: { $0 ?? "Server default" }
-                )
-            }
-            SettingsToggleRow(
-                title: "Show tool calls",
-                subtitle: "Show collapsed tool history above Hermes replies.",
-                isOn: $agent.showToolCalls
-            )
-        }
-        .onChange(of: agent.hermes) { _, _ in probe = .idle }
-        .onChange(of: apiKey) { _, _ in probe = .idle }
-    }
-
-    private var hermesBinding: Binding<HermesConnection> {
-        Binding(get: { agent.hermes ?? HermesConnection(credentialID: "") }, set: { agent.hermes = $0 })
-    }
-
-    private var hermesModelOptions: [String] {
-        var options = discoveredModels
-        if let saved = agent.modelID, !options.contains(saved) { options.insert(saved, at: 0) }
-        return options
-    }
-
-    @ViewBuilder private var probeStatus: some View {
-        switch probe {
-        case .idle:
-            EmptyView()
-        case .checking:
-            SignalMarchLoadingLabel(text: "Checking…")
-        case .success(let count):
-            Label(count == 1 ? "Connected · 1 model" : "Connected · \(count) models", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(appTheme.good)
-        case .failure(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(appTheme.danger)
-                .lineLimit(3)
-                .textSelection(.enabled)
-        }
-    }
-
-    private func checkConnection() {
-        guard var connection = agent.hermes else { return }
-        connection.host = connection.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        connection.profile = connection.profile.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = apiKey.nonEmptyTrimmed
-        probe = .checking
-        Task {
-            do {
-                let result = try await HermesProbe.check(connection, apiKey: key)
-                discoveredModels = result.models
-                probe = .success(result.models.count)
-            } catch {
-                probe = .failure(error.localizedDescription)
-            }
-        }
-    }
-
-    // MARK: Helpers
-
-    /// Glow field chrome for inputs `GlowTextField` doesn't cover (number and secure fields).
-    private func fieldChrome<Field: View>(_ field: Field, _ which: FocusedField) -> some View {
-        field
-            .textFieldStyle(.plain)
-            .labelsHidden()
-            .font(AppFonts.ui(13))
-            .foregroundStyle(appTheme.text)
-            .focused($focusedField, equals: which)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .glowField(focused: focusedField == which)
-            .frame(width: 320)
     }
 
     private func missingEntry(_ value: String, detail: String, remove: @escaping () -> Void) -> some View {

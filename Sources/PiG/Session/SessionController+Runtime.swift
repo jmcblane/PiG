@@ -192,7 +192,7 @@ extension SessionController {
                 _ = try await client.command(["type": "set_model", "provider": model.provider, "modelId": model.modelId])
                 try checkCurrentStartup()
                 selectedModelID = model.id
-                if !hasExplicitThinkingSelection { thinkingLevel = agentConfiguration?()?.thinking ?? GlobalThinkingSelection.level }
+                if !hasExplicitThinkingSelection { thinkingLevel = agentConfiguration?()?.thinking ?? DefaultModelSchedule.effectiveThinkingLevel() }
                 _ = try await client.command(["type": "set_thinking_level", "level": thinkingLevel])
             } catch {
                 if rpc === client { stopRPC() }
