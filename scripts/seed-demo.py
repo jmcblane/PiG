@@ -7,7 +7,12 @@ from datetime import datetime, timedelta, timezone
 ROOT = str(Path(sys.argv[1]).resolve())
 HTML_SRC = Path(__file__).with_name("demo-color-studio.html")
 NOW = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=2)
-PROVIDER, MODEL = "openai-codex", "gpt-6.1-sol"
+PROVIDER, MODEL = "google", "gemini-4-neon"
+PINNED_MODELS = [
+    "google/gemini-4-neon",
+    "claude/claude-opus-5-5",
+    "openai-codex/gpt-6.3-astra",
+]
 
 SUPPORT = f"{ROOT}/Library/Application Support/PiG"
 SESSIONS = f"{ROOT}/.pi/agent/sessions"
@@ -16,6 +21,32 @@ os.makedirs(SESSIONS)
 AGENT = f"{ROOT}/.pi/agent"
 json.dump({"defaultProvider": PROVIDER, "defaultModel": MODEL, "defaultThinkingLevel": "medium",
            "quietStartup": True}, open(f"{AGENT}/settings.json", "w"))
+json.dump({
+    "providers": {
+        "claude": {
+            "baseUrl": "https://api.anthropic.com",
+            "api": "anthropic-messages",
+            "apiKey": "demo",
+            "models": [
+                {"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "reasoning": True,
+                 "input": ["text", "image"], "contextWindow": 1000000, "maxTokens": 128000},
+                {"id": "claude-sonnet-5", "name": "Claude Sonnet 5", "reasoning": True,
+                 "input": ["text", "image"], "contextWindow": 1000000, "maxTokens": 128000},
+            ],
+        },
+        "openai-codex": {
+            "baseUrl": "https://api.openai.com/v1",
+            "api": "openai-responses",
+            "apiKey": "demo",
+            "models": [
+                {"id": "gpt-6.3-astra", "name": "GPT-6.3 Astra", "reasoning": True,
+                 "input": ["text", "image"], "contextWindow": 1000000, "maxTokens": 128000},
+                {"id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "reasoning": True,
+                 "input": ["text", "image"], "contextWindow": 1000000, "maxTokens": 128000},
+            ],
+        },
+    }
+}, open(f"{AGENT}/models.json", "w"), indent=2)
 
 # --- projects with real files -------------------------------------------------
 FILES = {
@@ -67,11 +98,9 @@ projects = [
 json.dump(projects, open(f"{SUPPORT}/projects.json", "w"))
 
 agents = [{
-    "backend": "pi", "id": "ada", "name": "Ada", "role": "Reads papers and RFCs",
+    "id": "ada", "name": "Ada", "role": "Reads papers and RFCs",
     "modelID": f"{PROVIDER}/{MODEL}", "thinking": "medium", "skills": [],
-    "look": {"accentColor": "#3a86ff", "accessory": "glasses", "hair": "#7a4424", "hairStyle": "ponytail",
-             "happy": True, "pants": "#3d5a80", "shirt": "#457b9d", "shoes": "#2d2d2d",
-             "skin": "#dca47a", "top": "collar"},
+    "icon": {"mascot": "owl", "color": "#be95ff"},
 }]
 json.dump(agents, open(f"{SUPPORT}/agents.json", "w"), indent=2)
 
@@ -210,16 +239,17 @@ sourdough = s.write()
 
 # 5. Quick chat: color palette (inline HTML)
 s = Session(QUICK, "Dashboard color palette", NOW - timedelta(minutes=48))
-s.user("Show me an interactive color picker for the dashboard accent.")
+s.user("Build an interactive accent picker with WCAG contrast checks for our dashboard theme.")
 if HTML_SRC:
-    html = {"title": "Interactive color palette explorer", "height": 380,
+    actions = [{"id": "apply-accent", "message": "Write this accent palette into theme.css."}]
+    html = {"title": "Dashboard accent & contrast picker", "height": 265,
             "html": HTML_SRC.read_text()}
     reference = "7f3c2a91d04e5b68"
-    s.assistant(None, [("html_render", {"title": html["title"], "html": html["html"], "height": html.get("height", 380)},
+    s.assistant(None, [("html_render", {"title": html["title"], "html": html["html"], "height": html.get("height", 265), "actions": actions},
                         f"Controls ready. Insert [[pig-ui:{reference}]] on its own line between paragraphs in your normal Markdown reply.",
-                        {"pigHtml": {**html, "version": 2, "reference": reference, "actions": []}})])
-    s.assistant(f"Pick a hue and drag the glow slider to preview the accent.\n\n[[pig-ui:{reference}]]\n\n"
-                "The swatches update live. Tell me which one you like and I'll write it into `theme.css`.")
+                        {"pigHtml": {**html, "version": 2, "reference": reference, "actions": actions}})])
+    s.assistant(f"Pick a preset or tune the HSL sliders to check dark-surface and button contrast live:\n\n[[pig-ui:{reference}]]\n\n"
+                "Click **Write to theme.css** when you land on one you like and I'll update the tokens in `src/styles/theme.css`.")
 palette = s.write()
 
 # 6. Agent: Ada
@@ -244,4 +274,5 @@ open_ids = [f"session:{p}" for p in (lazy, palette, tides, ada, upload, sourdoug
 subprocess.run(["defaults", "write", "com.jacob.pig.demo", "PiG.sidebar.sessionInbox", "-array", *open_ids], check=True)
 subprocess.run(["defaults", "write", "com.jacob.pig.demo", "PiG.modelDefaults.singleModelID",
                 f"{PROVIDER}/{MODEL}"], check=True)
+subprocess.run(["defaults", "write", "com.jacob.pig.demo", "PiG.pinnedModelIDs", "-array", *PINNED_MODELS], check=True)
 print(f"Seeded {len(open_ids)} open chats in {ROOT}")

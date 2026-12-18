@@ -1,11 +1,129 @@
 <style>
-.demo{--accent:#8b5cf6;max-width:680px;margin:8px 0;font-family:inherit}.demo *{box-sizing:border-box}.preview{position:relative;overflow:hidden;border-radius:16px;padding:28px;background:#101629;color:#f4f5ff;min-height:185px;display:flex;align-items:center;gap:24px}.orb{width:118px;height:118px;flex-shrink:0;border-radius:50%;background:radial-gradient(circle at 30% 25%,#fff8,var(--accent) 45%,#182340 80%);box-shadow:0 0 65px color-mix(in srgb,var(--accent) 45%,transparent);transition:background .3s,box-shadow .3s}.eyebrow{font-size:11px;letter-spacing:2px;color:#c2c7e0;text-transform:uppercase;margin-bottom:8px}.sample{font-size:30px;font-weight:700;line-height:1.15;letter-spacing:-1px}.sub{font-size:13px;color:#b7bfd9;margin-top:10px;line-height:1.5}.badge{display:inline-block;margin-top:14px;border:1px solid #ffffff30;border-radius:20px;padding:4px 10px;color:#dddff0;font-size:11px}.controls{display:flex;justify-content:space-between;gap:18px;align-items:center;padding:18px 0 12px;flex-wrap:wrap}.swatches{display:flex;gap:9px}.swatch{width:32px;height:32px;min-height:0!important;padding:0!important;border-radius:50%!important;background:var(--c)!important;border:3px solid transparent!important;box-shadow:0 0 0 1px #8884;cursor:pointer}.swatch[aria-pressed=true]{border-color:white!important;box-shadow:0 0 0 2px var(--c)}.slider{display:flex;align-items:center;gap:10px;font-size:12px}.slider input{width:105px;accent-color:var(--accent)}.codes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.chip{border:1px solid #8883;border-radius:9px;padding:10px 12px;display:flex;align-items:center;gap:8px;font-size:12px}.dot{width:12px;height:12px;border-radius:4px;background:var(--accent)}.chip small{display:block;opacity:.65;font-size:10px;margin-bottom:3px}.chip code{font-size:11px}.darkdot{background:#101629}.lightdot{background:#f4f5ff;border:1px solid #8884}@media(max-width:460px){.preview{padding:20px;gap:16px}.orb{width:80px;height:80px}.sample{font-size:24px}.chip{padding:8px}.codes{gap:5px}}
+.ap{display:flex;flex-direction:column;gap:12px;max-width:660px;font-family:inherit}
+.ap-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ap-swatches{display:flex;align-items:center;gap:7px}
+.ap-sw{width:24px;height:24px;min-height:0;padding:0;border-radius:999px;background:var(--c);border:2px solid transparent;box-shadow:0 0 0 1px rgba(255,255,255,.14);cursor:pointer;transition:transform .12s,border-color .12s}
+.ap-sw:hover{transform:scale(1.08)}
+.ap-sw[aria-pressed=true]{border-color:var(--pig-fg);transform:scale(1.1)}
+.ap-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ap-badge{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:500;border:1px solid var(--pig-border);background:var(--pig-panel);color:var(--pig-muted)}
+.ap-badge strong{color:var(--pig-fg);font-variant-numeric:tabular-nums}
+.ap-badge .ok{color:var(--pig-good);font-weight:600}
+.ap-badge .warn{color:var(--pig-danger);font-weight:600}
+.ap-mid{display:grid;grid-template-columns:1.05fr 1fr;gap:12px}
+.ap-box{padding:12px;border-radius:10px;border:1px solid var(--pig-border);background:var(--pig-panel);display:flex;flex-direction:column;gap:10px}
+.ap-row{display:flex;flex-direction:column;gap:4px}
+.ap-row-head{display:flex;justify-content:space-between;font-size:11.5px;color:var(--pig-muted)}
+.ap-row-head span:last-child{color:var(--pig-fg);font-variant-numeric:tabular-nums}
+.ap-row input[type=range]{width:100%;margin:0;accent-color:var(--sel)}
+.ap-pv-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ap-pv-title{font-size:12.5px;font-weight:600;color:var(--pig-fg)}
+.ap-pill{font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--sel-soft);color:var(--sel);border:1px solid var(--sel-bd)}
+.ap-bar-bg{height:6px;border-radius:999px;background:var(--pig-control-bg);overflow:hidden}
+.ap-bar-fg{height:100%;width:72%;border-radius:999px;background:var(--sel);box-shadow:0 0 12px var(--sel-glow)}
+.ap-pv-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px}
+.ap-mini-btn{padding:5px 11px;border-radius:7px;font-size:12px;font-weight:600;border:none;background:var(--sel);color:var(--sel-fg);cursor:default}
+.ap-mini-ghost{padding:4px 9px;border-radius:7px;font-size:11.5px;border:1px solid var(--sel-bd);background:var(--sel-soft);color:var(--sel)}
+.ap-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ap-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;padding:6px 10px;border-radius:7px;border:1px solid var(--pig-border);background:var(--pig-panel);color:var(--pig-muted)}
+.ap-code b{color:var(--pig-fg);font-weight:500}
 </style>
-<div class="demo" id="palette-demo">
-<div class="preview"><div class="orb" id="orb"></div><div><div class="eyebrow">Live color studio</div><div class="sample">A little color.<br>A lot of possibility.</div><div class="sub">Pick a hue. Shape the glow. See it change.</div><span class="badge" id="palette-label">Violet · Creative & calm</span></div></div>
-<div class="controls"><div class="swatches" role="group" aria-label="Accent color"><button class="swatch" style="--c:#8b5cf6" aria-label="Violet" aria-pressed="true" data-color="#8b5cf6" data-label="Violet · Creative & calm"></button><button class="swatch" style="--c:#38bdf8" aria-label="Sky" aria-pressed="false" data-color="#38bdf8" data-label="Sky · Clear & open"></button><button class="swatch" style="--c:#2dd4bf" aria-label="Mint" aria-pressed="false" data-color="#2dd4bf" data-label="Mint · Fresh & balanced"></button><button class="swatch" style="--c:#fb7185" aria-label="Rose" aria-pressed="false" data-color="#fb7185" data-label="Rose · Warm & playful"></button><button class="swatch" style="--c:#fbbf24" aria-label="Amber" aria-pressed="false" data-color="#fbbf24" data-label="Amber · Bright & bold"></button></div><label class="slider">Glow <input id="glow" type="range" min="0" max="100" value="65"><output id="glow-value">65%</output></label></div>
-<div class="codes"><div class="chip"><span class="dot"></span><div><small>ACCENT</small><code id="hex">#8B5CF6</code></div></div><div class="chip"><span class="dot darkdot"></span><div><small>SURFACE</small><code>#101629</code></div></div><div class="chip"><span class="dot lightdot"></span><div><small>TEXT</small><code>#F4F5FF</code></div></div></div>
+<div class="ap" id="ap">
+  <div class="ap-top">
+    <div class="ap-swatches" role="group" aria-label="Accent presets">
+      <button type="button" class="ap-sw" style="--c:#78a9ff" data-h="218" data-s="100" data-l="74" aria-label="Blue" aria-pressed="true"></button>
+      <button type="button" class="ap-sw" style="--c:#be95ff" data-h="263" data-s="100" data-l="79" aria-label="Violet" aria-pressed="false"></button>
+      <button type="button" class="ap-sw" style="--c:#3ddbd9" data-h="179" data-s="69" data-l="55" aria-label="Teal" aria-pressed="false"></button>
+      <button type="button" class="ap-sw" style="--c:#42be65" data-h="137" data-s="49" data-l="50" aria-label="Green" aria-pressed="false"></button>
+      <button type="button" class="ap-sw" style="--c:#ffb703" data-h="43" data-s="100" data-l="51" aria-label="Amber" aria-pressed="false"></button>
+      <button type="button" class="ap-sw" style="--c:#ff7eb6" data-h="334" data-s="100" data-l="75" aria-label="Rose" aria-pressed="false"></button>
+    </div>
+    <div class="ap-badges">
+      <span class="ap-badge">Dark <strong id="ap-cr-d">8.3:1</strong> <span id="ap-gd-d" class="ok">AAA</span></span>
+      <span class="ap-badge">Button <strong id="ap-cr-b">8.6:1</strong> <span id="ap-gd-b" class="ok">AAA</span></span>
+    </div>
+  </div>
+  <div class="ap-mid">
+    <div class="ap-box">
+      <div class="ap-row">
+        <div class="ap-row-head"><span>Hue</span><span id="ap-hv">218°</span></div>
+        <input id="ap-h" type="range" min="0" max="360" value="218">
+      </div>
+      <div class="ap-row">
+        <div class="ap-row-head"><span>Lightness</span><span id="ap-lv">74%</span></div>
+        <input id="ap-l" type="range" min="42" max="84" value="74">
+      </div>
+      <div class="ap-row">
+        <div class="ap-row-head"><span>Saturation</span><span id="ap-sv">100%</span></div>
+        <input id="ap-s" type="range" min="35" max="100" value="100">
+      </div>
+    </div>
+    <div class="ap-box" style="justify-content:space-between">
+      <div class="ap-pv-head">
+        <span class="ap-pv-title">Album sync</span>
+        <span class="ap-pill">2,400 photos</span>
+      </div>
+      <div class="ap-bar-bg"><div class="ap-bar-fg"></div></div>
+      <div class="ap-pv-foot">
+        <span class="ap-mini-ghost">Preview</span>
+        <span class="ap-mini-btn">Publish gallery</span>
+      </div>
+    </div>
+  </div>
+  <div class="ap-foot">
+    <code class="ap-code">--accent: <b id="ap-hex">#78a9ff</b>; --accent-soft: <b id="ap-rgba">rgba(120, 169, 255, 0.16)</b>;</code>
+    <button type="button" class="pig-primary" data-pig-action="apply-accent">Write to theme.css</button>
+  </div>
 </div>
 <script>
-const root=document.getElementById('palette-demo'),orb=document.getElementById('orb'),glow=document.getElementById('glow');let color='#8b5cf6';function updateGlow(){orb.style.boxShadow='0 0 '+glow.value+'px '+color+'73';document.getElementById('glow-value').textContent=glow.value+'%'}root.querySelectorAll('.swatch').forEach(b=>b.addEventListener('click',()=>{color=b.dataset.color;root.style.setProperty('--accent',color);root.querySelectorAll('.swatch').forEach(s=>s.setAttribute('aria-pressed',String(s===b)));document.getElementById('hex').textContent=color.toUpperCase();document.getElementById('palette-label').textContent=b.dataset.label;updateGlow()}));glow.addEventListener('input',updateGlow);
+(() => {
+  const el = document.getElementById('ap');
+  const hIn = document.getElementById('ap-h'), lIn = document.getElementById('ap-l'), sIn = document.getElementById('ap-s');
+  const swatches = [...el.querySelectorAll('.ap-sw')];
+  function hslToRgb(h, s, l) {
+    s /= 100; l /= 100;
+    const k = n => (n + h / 30) % 12;
+    const a = s * Math.min(l, 1 - l);
+    const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
+  }
+  function lum([r, g, b]) {
+    const v = [r, g, b].map(c => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  }
+  function ratio(a, b) { const la = lum(a), lb = lum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); }
+  function grade(r) { return r >= 7 ? ['AAA', 'ok'] : r >= 4.5 ? ['AA', 'ok'] : ['Low', 'warn']; }
+  function update() {
+    const h = +hIn.value, s = +sIn.value, l = +lIn.value;
+    const rgb = hslToRgb(h, s, l);
+    const hex = '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('');
+    const btnFg = lum(rgb) > 0.28 ? [16, 18, 22] : [255, 255, 255];
+    el.style.setProperty('--sel', hex);
+    el.style.setProperty('--sel-soft', `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.16)`);
+    el.style.setProperty('--sel-bd', `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.42)`);
+    el.style.setProperty('--sel-glow', `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.55)`);
+    el.style.setProperty('--sel-fg', `rgb(${btnFg.join(',')})`);
+    document.getElementById('ap-hv').textContent = h + '°';
+    document.getElementById('ap-lv').textContent = l + '%';
+    document.getElementById('ap-sv').textContent = s + '%';
+    document.getElementById('ap-hex').textContent = hex;
+    document.getElementById('ap-rgba').textContent = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.16)`;
+    const rd = ratio(rgb, [22, 22, 22]), rb = ratio(rgb, btnFg);
+    const [gd, cd] = grade(rd), [gb, cb] = grade(rb);
+    document.getElementById('ap-cr-d').textContent = rd.toFixed(1) + ':1';
+    document.getElementById('ap-gd-d').textContent = gd; document.getElementById('ap-gd-d').className = cd;
+    document.getElementById('ap-cr-b').textContent = rb.toFixed(1) + ':1';
+    document.getElementById('ap-gd-b').textContent = gb; document.getElementById('ap-gd-b').className = cb;
+  }
+  swatches.forEach(b => b.addEventListener('click', () => {
+    hIn.value = b.dataset.h; sIn.value = b.dataset.s; lIn.value = b.dataset.l;
+    swatches.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    update();
+  }));
+  [hIn, sIn, lIn].forEach(i => i.addEventListener('input', () => {
+    swatches.forEach(x => x.setAttribute('aria-pressed', 'false'));
+    update();
+  }));
+  update();
+})();
 </script>

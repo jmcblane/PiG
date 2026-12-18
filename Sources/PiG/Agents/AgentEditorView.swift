@@ -139,10 +139,10 @@ struct AgentEditorView: View {
     }
 
     private var iconSection: some View {
-        GlowSection("Icon") {
+        GlowSection("Mascot") {
             GlowBlockRow {
                 HStack(spacing: 12) {
-                    AgentAvatar(icon: agent.icon, size: 36)
+                    AgentAvatar(icon: agent.icon, size: 40)
                     HStack(spacing: 5) {
                         ForEach(AgentIcon.colors, id: \.self) { hex in
                             let selected = agent.icon.color.lowercased() == hex.lowercased()
@@ -173,23 +173,28 @@ struct AgentEditorView: View {
             }
             GlowBlockRow {
                 let tint = Color(hexString: agent.icon.color)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 6)], spacing: 6) {
-                    ForEach(AgentIcon.symbols, id: \.self) { symbol in
-                        let selected = agent.icon.symbol == symbol
-                        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+                    ForEach(AgentMascot.allCases) { mascot in
+                        let selected = agent.icon.mascot == mascot
+                        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
                         Button {
-                            agent.icon.symbol = symbol
+                            agent.icon.mascot = mascot
                         } label: {
-                            Image(systemName: symbol)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(selected ? tint : appTheme.secondaryText)
-                                .frame(width: 34, height: 34)
-                                .background(shape.fill(selected ? tint.opacity(0.18) : appTheme.panel2.opacity(0.6)))
-                                .overlay(shape.strokeBorder(selected ? tint.opacity(0.6) : appTheme.line.opacity(0.6), lineWidth: 1))
-                                .contentShape(shape)
+                            VStack(spacing: 4) {
+                                AgentAvatar(icon: AgentIcon(mascot: mascot, color: agent.icon.color), size: 30)
+                                Text(mascot.label)
+                                    .font(AppFonts.ui(10.5, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? appTheme.text : appTheme.muted)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(shape.fill(selected ? tint.opacity(0.16) : appTheme.panel2.opacity(0.55)))
+                            .overlay(shape.strokeBorder(selected ? tint.opacity(0.65) : appTheme.line.opacity(0.55), lineWidth: 1))
+                            .contentShape(shape)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(symbol)
+                        .accessibilityLabel(mascot.label)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }

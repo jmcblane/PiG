@@ -1,7 +1,18 @@
 import Foundation
 
+enum AgentMascot: String, Codable, CaseIterable, Hashable, Identifiable {
+    case ghost, cat, fox, owl, bear, bunny, frog, octo, penguin, whale
+    case sprout, cloud, star, flame, bot, dino, mushroom, alien, bee, crab
+
+    var id: String { rawValue }
+
+    var label: String {
+        rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+    }
+}
+
 struct AgentIcon: Codable, Hashable {
-    var symbol: String
+    var mascot: AgentMascot
     var color: String
 
     static let colors = [
@@ -10,21 +21,37 @@ struct AgentIcon: Codable, Hashable {
         "#e76f51", "#ef476f", "#be95ff", "#9b5de5"
     ]
 
-    static let symbols = [
-        "sparkles", "wand.and.stars", "brain.head.profile", "cpu", "atom", "bolt.fill",
-        "terminal.fill", "chevron.left.forwardslash.chevron.right", "hammer.fill", "wrench.and.screwdriver.fill",
-        "gearshape.fill", "ladybug.fill", "ant.fill", "testtube.2", "shippingbox.fill", "cube.fill",
-        "magnifyingglass", "book.fill", "books.vertical.fill", "doc.text.fill", "pencil.and.outline",
-        "text.bubble.fill", "lightbulb.fill", "graduationcap.fill",
-        "shield.fill", "lock.fill", "key.fill", "network", "globe", "server.rack",
-        "cylinder.split.1x2.fill", "chart.bar.fill", "waveform.path.ecg", "gauge.with.dots.needle.67percent",
-        "checklist", "calendar", "clock.fill", "paperplane.fill", "megaphone.fill",
-        "paintbrush.fill", "eyedropper.halffull", "camera.fill", "music.note",
-        "flame.fill", "leaf.fill", "star.fill", "crown.fill", "pawprint.fill"
-    ]
+    init(mascot: AgentMascot = .ghost, color: String = "#78a9ff") {
+        self.mascot = mascot
+        self.color = color
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case mascot, symbol, color
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        color = try c.decodeIfPresent(String.self, forKey: .color)?.nonEmptyTrimmed ?? Self.colors[0]
+        if let raw = try c.decodeIfPresent(String.self, forKey: .mascot),
+           let decoded = AgentMascot(rawValue: raw) {
+            mascot = decoded
+        } else if let symbol = try c.decodeIfPresent(String.self, forKey: .symbol),
+                  let matched = AgentMascot(rawValue: symbol) {
+            mascot = matched
+        } else {
+            mascot = .ghost
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(mascot, forKey: .mascot)
+        try c.encode(color, forKey: .color)
+    }
 
     static func random() -> AgentIcon {
-        AgentIcon(symbol: symbols.randomElement()!, color: colors.randomElement()!)
+        AgentIcon(mascot: AgentMascot.allCases.randomElement()!, color: colors.randomElement()!)
     }
 }
 
@@ -78,7 +105,7 @@ struct Agent: Codable, Hashable, Identifiable {
             icon = decoded
         } else if let legacy = try? c.decodeIfPresent(LegacyLook.self, forKey: .look),
                   let color = legacy.shirt?.nonEmptyTrimmed {
-            icon = AgentIcon(symbol: "sparkles", color: color)
+            icon = AgentIcon(mascot: .ghost, color: color)
         } else {
             icon = .random()
         }
