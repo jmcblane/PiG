@@ -916,7 +916,7 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
     private func handleToolCallUpdate(_ update: [String: Any], isReplaying: Bool, in target: inout [ChatMessage]) -> Bool {
         guard let toolCallID = update["toolCallId"] as? String, !toolCallID.isEmpty else { return false }
 
-        if let rawInput = update["rawInput"] as? [String: Any], !rawInput.isEmpty {
+        if let rawInput = ACPHTMLRenderBridge.decodeObject(update["rawInput"]), !rawInput.isEmpty {
             rawInputByToolID[toolCallID] = rawInput
         }
         let cachedInput = rawInputByToolID[toolCallID]
@@ -939,21 +939,31 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
         let normalizedName = isHTML ? "html_render" : rawName
         toolMetaByID[toolCallID] = (name: normalizedName, title: resolvedTitle, kind: resolvedKind)
 
-        let status = mapToolStatus(update["status"] as? String)
-        let isError = (status == .failed)
-        let argumentsText = cachedInput.map { jsonString($0) } ?? ""
+        let location = findToolLocation(toolCallID: toolCallID, in: target)
+        let existingTool = location.map { target[$0.messageIndex].tools[$0.toolIndex] }
+        let status = (update["status"] as? String).map(mapToolStatus) ?? existingTool?.status ?? .running
+        let isError = (status == .failed) || (existingTool?.isError ?? false)
+        let displayInput = isHTML ? (ACPHTMLRenderBridge.htmlRenderArguments(from: cachedInput) ?? cachedInput) : cachedInput
+        let argumentsText = displayInput.map { jsonString($0) } ?? ""
         let (resultText, resultImages) = extractToolOutput(from: update)
+        let effectiveResultText = resultText.isEmpty ? (existingTool?.result ?? "") : resultText
 
         var details: String?
         if isHTML, status == .succeeded, !isError {
+            var markerSource = effectiveResultText
+            if ACPHTMLRenderBridge.extractMarkerReference(from: markerSource) == nil,
+               let rawOutputText = extractRawOutputText(from: update["rawOutput"]),
+               !rawOutputText.isEmpty {
+                markerSource = rawOutputText
+            }
             details = ACPHTMLRenderBridge.pigHTMLDetailsJSON(
                 rawInput: cachedInput,
-                outputText: resultText,
+                outputText: markerSource,
                 fallbackSeed: toolCallID
             )
         }
 
-        if let location = findToolLocation(toolCallID: toolCallID, in: target) {
+        if let location {
             var existing = target[location.messageIndex].tools[location.toolIndex]
             existing.name = normalizedName
             if !argumentsText.isEmpty { existing.arguments = argumentsText }
@@ -962,8 +972,13 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             if !resultImages.isEmpty { existing.images = resultImages }
             existing.status = status
             existing.isError = existing.isError || isError
-            if let resolvedTitle { existing.acpTitle = resolvedTitle }
-            if let resolvedKind { existing.acpKind = resolvedKind }
+            if isHTML {
+                existing.acpTitle = nil
+                existing.acpKind = nil
+            } else {
+                if let resolvedTitle { existing.acpTitle = resolvedTitle }
+                if let resolvedKind { existing.acpKind = resolvedKind }
+            }
             target[location.messageIndex].tools[location.toolIndex] = existing
         } else {
             let msgIndex = ensureAssistantMessage(forTool: true, isReplaying: isReplaying, in: &target)
@@ -1024,13 +1039,16 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
         if let cached = toolMetaByID[toolCallID], ACPHTMLRenderBridge.isHTMLRenderToolName(cached.name) {
             return true
         }
+        if ACPHTMLRenderBridge.isWrappedHTMLRenderCall(rawInput) {
+            return true
+        }
         if let title {
             let lower = title.lowercased()
             if ACPHTMLRenderBridge.isHTMLRenderToolName(lower) || lower.contains("html_render") {
                 return true
             }
         }
-        if let rawInput, rawInput["html"] is String,
+        if ACPHTMLRenderBridge.htmlRenderArguments(from: rawInput)?["html"] is String,
            (title?.lowercased().contains("pig") == true || title?.lowercased().contains("html") == true) {
             return true
         }
@@ -1078,26 +1096,33 @@ final class ACPChatController: ObservableObject, Identifiable, HTMLWidgetActionT
             }
         }
 
-        if textParts.isEmpty, let rawOutput = update["rawOutput"] {
-            if let str = rawOutput as? String, !str.isEmpty {
-                textParts.append(str)
-            } else if let dict = rawOutput as? [String: Any] {
-                if let content = dict["content"] as? [[String: Any]] {
-                    for block in content {
-                        if let text = block["text"] as? String, !text.isEmpty {
-                            textParts.append(text)
-                        }
-                    }
-                }
-                if textParts.isEmpty {
-                    textParts.append(jsonString(dict))
-                }
-            } else if let array = rawOutput as? [Any], !array.isEmpty {
-                textParts.append(jsonString(array))
-            }
+        if textParts.isEmpty, let rawText = extractRawOutputText(from: update["rawOutput"]) {
+            textParts.append(rawText)
         }
 
         return (textParts.joined(separator: "\n"), images)
+    }
+
+    private func extractRawOutputText(from rawOutput: Any?) -> String? {
+        guard let rawOutput else { return nil }
+        if let str = rawOutput as? String, !str.isEmpty {
+            return str
+        }
+        if let dict = rawOutput as? [String: Any] {
+            var parts: [String] = []
+            if let content = dict["content"] as? [[String: Any]] {
+                for block in content {
+                    if let text = block["text"] as? String, !text.isEmpty {
+                        parts.append(text)
+                    }
+                }
+            }
+            return parts.isEmpty ? jsonString(dict) : parts.joined(separator: "\n")
+        }
+        if let array = rawOutput as? [Any], !array.isEmpty {
+            return jsonString(array)
+        }
+        return nil
     }
 
     private func formatDiffSummary(path: String, oldText: String, newText: String) -> String {

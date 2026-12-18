@@ -547,23 +547,50 @@ enum ACPHTMLRenderBridge {
             || lower.hasSuffix("/html_render")
     }
 
-    /// Reconstructs PiG's `pigHtml` v2 details JSON from an ACP `html_render` tool call's
-    /// input arguments and returned `[[pig-ui:<16-hex>]]` text, so `HTMLArtifact(tool:)` renders
-    /// it identically both live and on `session/load` replay.
-    static func pigHTMLDetailsJSON(rawInput: [String: Any]?, outputText: String, fallbackSeed: String) -> String? {
+    static func decodeObject(_ value: Any?) -> [String: Any]? {
+        if let dict = value as? [String: Any] { return dict }
+        if let string = value as? String,
+           let data = string.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return object
+        }
+        return nil
+    }
+
+    static func isWrappedHTMLRenderCall(_ rawInput: [String: Any]?) -> Bool {
         guard let rawInput,
-              let html = rawInput["html"] as? String,
+              let toolName = (rawInput["ToolName"] as? String) ?? (rawInput["toolName"] as? String),
+              isHTMLRenderToolName(toolName) else {
+            return false
+        }
+        if let serverName = ((rawInput["ServerName"] as? String) ?? (rawInput["serverName"] as? String))?.nonEmptyTrimmed,
+           serverName.lowercased() != ACPProvider.htmlMCPServerName {
+            return false
+        }
+        return true
+    }
+
+    static func htmlRenderArguments(from rawInput: [String: Any]?) -> [String: Any]? {
+        guard let rawInput else { return nil }
+        if rawInput["html"] is String { return rawInput }
+        guard isWrappedHTMLRenderCall(rawInput) else { return nil }
+        return decodeObject(rawInput["Arguments"] ?? rawInput["arguments"])
+    }
+
+    static func pigHTMLDetailsJSON(rawInput: [String: Any]?, outputText: String, fallbackSeed: String) -> String? {
+        guard let args = htmlRenderArguments(from: rawInput),
+              let html = args["html"] as? String,
               !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return nil
         }
 
         let reference = extractMarkerReference(from: outputText) ?? deterministicReference(seed: fallbackSeed)
-        let title = (rawInput["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyTrimmed ?? "Interactive controls"
+        let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyTrimmed ?? "Interactive controls"
         let height: Int
-        if let h = rawInput["height"] as? Int { height = h }
-        else if let h = rawInput["height"] as? Double { height = Int(h) }
+        if let h = args["height"] as? Int { height = h }
+        else if let h = args["height"] as? Double { height = Int(h) }
         else { height = 44 }
-        let actions = rawInput["actions"] as? [[String: Any]] ?? []
+        let actions = args["actions"] as? [[String: Any]] ?? []
 
         let payload: [String: Any] = [
             "pigHtml": [
